@@ -1,0 +1,99 @@
+# Pokelike Speed + Shiny Hunt
+
+A small Chrome extension for [pokelike.xyz](https://pokelike.xyz/) that adds a fast reset patch and an automatic starter shiny hunt helper.
+
+> Unofficial fan-made helper. Not affiliated with Pokelike or Pokémon.
+
+## Features
+
+- Fast reset patch to reduce artificial reset delays.
+- Automatic starter shiny hunting after the run starts.
+- Detects the current starter from the in-run **TEAM** panel.
+- Automatically resets and reselects the same starter.
+- Does not use the `R` key, so it should not open the Pokédex by mistake.
+- Runs only on `https://pokelike.xyz/*`.
+- Uses local browser storage only.
+
+## Manual installation on Chrome / Chromium
+
+1. Download or clone this repository.
+2. Make sure the extension files are inside a folder, for example:
+
+   ```text
+   pokelike-speed-shiny-hunt/
+   ├── manifest.json
+   ├── popup.html
+   ├── popup.js
+   ├── content.js
+   └── ...
+   ```
+
+3. Open Chrome and go to:
+
+   ```text
+   chrome://extensions/
+   ```
+
+4. Enable **Developer mode** in the top-right corner.
+5. Click **Load unpacked**.
+6. Select the extension folder.
+7. Open [https://pokelike.xyz/](https://pokelike.xyz/).
+8. Click the extension icon and enable:
+   - **Fast reset patch**
+   - **Auto shiny hunt**
+
+## How to use the shiny hunt mode
+
+1. Start a run and choose your starter normally.
+2. Once the run begins and your starter appears in the **TEAM** panel, enable **Auto shiny hunt**.
+3. The extension will:
+   - check the current starter,
+   - reset the run if it is not shiny,
+   - reselect the same starter,
+   - stop when a shiny starter is detected.
+
+## Updating the extension manually
+
+1. Download the latest version.
+2. Replace the old files with the new ones, or clone/pull the latest repository.
+3. Go to `chrome://extensions/`.
+4. Click the reload button on the extension card.
+5. Refresh Pokelike.
+
+## Troubleshooting
+
+### The extension does nothing
+
+- Make sure you are on `https://pokelike.xyz/`.
+- Make sure the extension is enabled in `chrome://extensions/`.
+- Refresh the Pokelike page after enabling the extension.
+
+### The shiny hunt does not start
+
+- Start a run first.
+- Wait until your starter is visible in the left **TEAM** panel.
+- Then enable **Auto shiny hunt**.
+
+### The extension is too fast or unstable
+
+Disable **Auto shiny hunt**, refresh the game, then enable it again after the run is stable.
+
+### A shiny is detected incorrectly
+
+Open the browser console with `F12`, check the extension logs, and report what was detected.
+
+## Privacy
+
+This extension does not collect, sell, or transmit personal data.
+
+It only uses browser local storage to remember extension settings such as whether the fast reset patch or shiny hunt mode is enabled.
+
+## Credits
+
+Created by [nhansds](https://github.com/nhansds).
+
+Support the project on Ko-fi: [https://ko-fi.com/nhans](https://ko-fi.com/nhans)
+
+## Disclaimer
+
+This is an unofficial tool made for fun. Use it at your own discretion. The game may change at any time and break the extension.
