@@ -9,7 +9,9 @@
     defaultTargetBadges: 1
   };
 
-  const SAFE_PAUSE_SCREENS = new Set(["title-screen", "trainer-screen", "starter-screen"]);
+  const SAFE_PAUSE_SCREENS = new Set(["title-screen", "trainer-screen"]);
+  const STARTER_KEY = "pokelikeBotStarter"; // change later via localStorage; default is for testing
+  const DEFAULT_STARTER = "Bulbasaur";
   // Screens where the human decides; the bot just waits and resumes when the screen changes.
   const HUMAN_SCREENS = new Set(["catch-screen", "item-screen"]);
   const SKIP_BTN_RE = /\b(skip|no thanks|keep (my|current)|cancel|don.?t|leave|decline|pass)\b/i;
@@ -67,6 +69,12 @@
   function findContinueAnywhere() {
     const btns = clickablesIn(document.body).filter(el => /^\s*continue\b/i.test(norm(el.innerText)) || /continue/i.test(el.id));
     return btns.sort((a, b) => Number(getComputedStyle(b).zIndex || 0) - Number(getComputedStyle(a).zIndex || 0))[0] || null;
+  }
+
+  function haystack(el) {
+    const parts = [el.innerText, el.getAttribute("alt"), el.getAttribute("title"), el.getAttribute("aria-label"), el.getAttribute("src")];
+    el.querySelectorAll("img,[alt],[title],[aria-label]").forEach(c => parts.push(c.getAttribute("alt"), c.getAttribute("title"), c.getAttribute("aria-label"), c.getAttribute("src")));
+    return norm(parts.filter(Boolean).join(" "));
   }
 
   function describe(el) {
@@ -189,6 +197,17 @@
         Promise.resolve(onNodeClick(node)).catch(e => console.warn("[Pokelike Bot] onNodeClick error", e));
       } else if (screen === "battle-screen") {
         note = "battle running";
+      } else if (screen === "starter-screen") {
+        const want = localStorage.getItem(STARTER_KEY) || DEFAULT_STARTER;
+        const cards = clickablesIn(document.getElementById(screen));
+        const card = cards.find(el => new RegExp(want.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i").test(haystack(el)));
+        if (card) { lastActionAt = Date.now(); clickEl(card); note = `starter: ${want}`; }
+        else {
+          const confirm = cards.find(el => NEXT_BTN_RE.test(norm(el.innerText)) || /confirm|next|continue/i.test(el.id));
+          if (confirm) { lastActionAt = Date.now(); clickEl(confirm); note = "starter: confirm"; }
+          else if (idleFor > 3000) return learn(screen);
+          else note = `starter: looking for ${want}`;
+        }
       } else if (screen === "gameover-screen") {
         // Run ended: press Continue, then wait on the title/starter screens for the next run.
         const items = clickablesIn(document.getElementById(screen));
