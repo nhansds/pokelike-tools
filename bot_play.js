@@ -1040,6 +1040,46 @@
     return `Eevee -> ${ranked[0].n}`;
   }
 
+  // ---- Map 0 reroll ----
+  // A reset on an untouched run makes a new first map with the same starter and no confirm (the game's own
+  // confirmResetRun: isRunEmpty() -> executeResetRun). Only map 0 can be seen in advance, and levels carry
+  // through the whole run, so the bot rerolls a first map whose best path gains clearly fewer levels than usual.
+  const MAP0_KEY = "pokelikeBotMap0Scores", REROLL_KEY = "pokelikeBotRerolls", MAX_REROLLS = 5;
+  let rerollCheckedSeed = null;
+  function map0Score(b) {
+    const ctx = decisionContext(b);
+    const plan = planRoute(b, ctx, getAccessibleNodes(state.map));
+    if (!plan) return null;
+    return Math.max(...Object.values(plan).map(r => (r.lv || 0) * (r.surv == null ? 1 : r.surv)));
+  }
+  function maybeRerollMap0(b) {
+    if (localStorage.getItem("pokelikeBotReroll") === "0") return null; // off switch
+    if (!b || !state || state.currentMap !== 0 || state.rankedMode || state.isEndlessMode) return null;
+    if (rerollCheckedSeed === state.map) return null; // each new map is checked once (a reset may keep the seed)
+    rerollCheckedSeed = state.map;
+    try { if (typeof slIsActive === "function" && slIsActive()) return null; } catch (_) {}
+    let empty = false;
+    try { empty = typeof isRunEmpty === "function" && isRunEmpty(); } catch (_) {}
+    const untouched = Object.values(state.map?.nodes || {}).every(n => !n.visited);
+    if (!empty || !untouched || typeof confirmResetRun !== "function") return null;
+    try { if (typeof availableResetPowers === "function" && availableResetPowers().length) return null; } catch (_) {} // would open a pop-up
+    let score = null;
+    try { score = map0Score(b); } catch (_) {}
+    if (score == null) return null;
+    let seen = []; try { seen = JSON.parse(localStorage.getItem(MAP0_KEY) || "[]"); } catch (_) {}
+    seen = seen.concat([Math.round(score * 100) / 100]).slice(-60);
+    localStorage.setItem(MAP0_KEY, JSON.stringify(seen));
+    const rerolls = Number(localStorage.getItem(REROLL_KEY) || 0);
+    const sorted = seen.slice().sort((x, y) => x - y);
+    const cut = sorted.length >= 8 ? sorted[Math.floor(sorted.length * 0.4)] : null; // bottom 40% of maps seen
+    const reroll = cut != null && score < cut && rerolls < MAX_REROLLS;
+    console.log(`[Pokelike Bot] first map: ~${score.toFixed(1)} levels by the gym (typical ${cut == null ? "? (learning)" : ">= " + cut.toFixed(1)}) => ${reroll ? `reroll (${rerolls + 1}/${MAX_REROLLS})` : "play"}`);
+    if (!reroll) { localStorage.setItem(REROLL_KEY, "0"); return null; }
+    localStorage.setItem(REROLL_KEY, String(rerolls + 1));
+    lastActionAt = Date.now();
+    try { confirmResetRun(); } catch (e) { console.warn("[Pokelike Bot] reroll failed", e); return null; }
+    return `first map rerolled (${rerolls + 1}/${MAX_REROLLS})`;
+  }
   function pickNodeLearned(b) {
     const nodes = getAccessibleNodes(state.map);
     if (!nodes.length) return null;
@@ -2011,6 +2051,8 @@
         if ([...document.querySelectorAll("#item-equip-modal, .item-equip-overlay, .equip-item-name")].some(visible)) {
           note = "pop-up open"; return badge(`Bot on (v${VERSION}) - ${note}`);
         }
+        const rerollNote = maybeRerollMap0(window.__pokelikeBrain);
+        if (rerollNote) { note = rerollNote; return badge(`Bot on (v${VERSION}) - ${note}`); }
         const bagNote = manageBag();
         if (bagNote) { note = bagNote; return badge(`Bot on (v${VERSION}) - ${note}`); }
         // Re-use the node chosen before a lead swap, so the swap and the click go together.
