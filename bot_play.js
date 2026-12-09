@@ -110,7 +110,8 @@
   function tmWouldHelp() { return livingTeam().some(m => tierOf(m) < 2); }
   function anyFainted() { return (state.team || []).some(m => m && m.currentHp <= 0); }
   function tmTarget() {
-    return livingTeam().filter(m => tierOf(m) < 2).sort((a, b) => tierOf(a) - tierOf(b) || b.level - a.level)[0] || null;
+    // Upgrade the highest-level Pokemon that can still improve: it will do the most fighting. Ties go to the lowest tier.
+    return livingTeam().filter(m => tierOf(m) < 2).sort((a, b) => b.level - a.level || tierOf(a) - tierOf(b))[0] || null;
   }
 
   // ---- Type matchup: avoid trainers whose specialty types hit our team hard ----
@@ -306,6 +307,26 @@
       return null;
     }
 
+    // The TM pop-up (title "TM", one row per Pokemon showing "Name LvN ... -> NEW MOVE", plus CANCEL). Works on any screen.
+    function handleTmModal() {
+      const title = [...document.querySelectorAll(".equip-item-name")].filter(visible).find(e => /^\s*TM\s*$/i.test(e.innerText));
+      if (!title) return null;
+      const scope = title.closest("[class*='modal'],[class*='overlay'],[id*='modal']") || title.parentElement?.parentElement?.parentElement || document.body;
+      const target = tmTarget();
+      const cancel = [...scope.querySelectorAll("button,div,span")].filter(visible).find(e => /^\s*cancel\s*$/i.test(e.innerText));
+      if (!target) {
+        if (cancel) { lastActionAt = Date.now(); clickEl(cancel); return "TM pop-up: nobody can use it, cancelled"; }
+        return "TM pop-up open, waiting for you";
+      }
+      const nm = String(target.nickname || target.name).toLowerCase();
+      const hasRow = e => { const t = norm(e.innerText).toLowerCase(); return t.includes(nm) && /lv\s*\d+/.test(t) && t.includes("→"); };
+      const rows = [...scope.querySelectorAll("*")].filter(visible).filter(e => hasRow(e) && ![...e.children].some(hasRow));
+      if (!rows.length) return "TM pop-up open, can't find the row for " + target.name;
+      lastActionAt = Date.now();
+      clickEl(rows[0]);
+      return `TM pop-up: using it on ${target.name} Lv${target.level}`;
+    }
+
     let tmClickedAt = 0;
     let tmLogged = false;
     // Item screen: take the TM when it helps, otherwise leave the choice to the human.
@@ -374,6 +395,10 @@
       }
       if (!hasState) { note = "no run yet"; return badge(`Bot on - ${note}`); }
 
+      if (hasState && Date.now() - lastActionAt >= 600) {
+        const tmNote = handleTmModal();
+        if (tmNote) { note = tmNote; return badge(`Bot on (v${VERSION}) - ${note}`); }
+      }
       if (screen === "item-screen" && hasState) { note = handleItemScreen(); return badge(`Bot on (v${VERSION}) - ${note}`); }
       if (HUMAN_SCREENS.has(screen)) { note = `waiting for you (${screen.replace("-screen", "")})`; return badge(`Bot on - ${note}`); }
 
