@@ -18,6 +18,9 @@
   // Priors: level counts on both sides (damage dealt and bulk), so about twice a pure damage multiplier.
   // Level difference weighs heavily: in this game levels decide most fights.
   const PRIOR_W = [2.5, 12, 4, -4, 2.5, -0.8, -0.6];
+  // Version of the fight features. When it changes, the fight weights restart from the priors and are
+  // retrained from the saved fight log (node, item and catch learning is kept).
+  const FEAT_V = 2;
   const LR = 0.05;        // learning rate per fight
   const L2 = 0.02;        // pull toward the prior, so a few odd fights can't wreck the model
 
@@ -50,7 +53,7 @@
   function storage() { try { return root.localStorage || null; } catch (_) { return null; } }
 
   function fresh() {
-    return { v: VERSION, levelPrior2: true, w: PRIOR_W.slice(), fights: 0, wins: 0, nodes: {}, tier: { n: 0, logSum: 0 }, runs: { n: 0, badges: 0, deaths: 0 }, backfilled: false, types: {}, runCatches: [], catches: [], items: {}, runItems: [] };
+    return { v: VERSION, levelPrior2: true, featV: FEAT_V, w: PRIOR_W.slice(), fights: 0, wins: 0, nodes: {}, tier: { n: 0, logSum: 0 }, runs: { n: 0, badges: 0, deaths: 0 }, backfilled: false, types: {}, runCatches: [], catches: [], items: {}, runItems: [] };
   }
 
   let brain = load();
@@ -61,6 +64,7 @@
       if (b && b.v === VERSION && Array.isArray(b.w) && b.w.length === PRIOR_W.length) {
         // Saved learning from before levels were weighted up: start the level weight at least at the new prior.
         if (!b.levelPrior2) { b.w[1] = Math.max(b.w[1], PRIOR_W[1]); b.levelPrior2 = true; }
+        if (b.featV !== FEAT_V) { b.w = PRIOR_W.slice(); b.fights = 0; b.wins = 0; b.backfilled = false; b.featV = FEAT_V; }
         return b;
       }
     } catch (_) {}
@@ -91,6 +95,12 @@
     return Math.max(Math.max(...own.map(t => (t ? hit(t) : 1))) * 1.5, 0.05);
   }
 
+  function power(m) {
+    const bs = m && m.baseStats && typeof m.baseStats === "object" ? Object.values(m.baseStats).filter(v => typeof v === "number" && v > 0) : [];
+    const base = bs.length ? bs.reduce((a, v) => a + v, 0) / bs.length : 65;
+    return base * Math.max(m && m.level || 1, 1) / 50 + 5;
+  }
+
   function features({ mine, enemy, boss }, typeMult) {
     const us = (mine || []).filter(m => m && (m.hpFrac == null || m.hpFrac > 0));
     const them = (enemy || []).filter(Boolean);
@@ -98,7 +108,9 @@
     // The lead (first healthy Pokemon) does the fighting; extra members count through the size feature.
     // Averaging would make every fresh low-level catch look like the team got weaker.
     const lead = us[0];
-    const lv = safeLog(Math.max(lead.level || 1, 1) / mean(them.map(e => Math.max(e.level || 1, 1))));
+    // Level strength, the way stats grow: about base * level / 50 + 5. At low levels the +5 dominates,
+    // so a Lv6 starter is NOT three times a Lv2 Scyther, and strong species count for more.
+    const lv = safeLog(power(lead) / mean(them.map(power)));
     const ours = safeLog(mean(them.map(e => offense(lead, e, typeMult))));
     const theirs = safeLog(mean(them.map(e => offense(e, lead, typeMult))));
     const hp = (lead.hpFrac == null ? 1 : lead.hpFrac) - 1;
@@ -360,8 +372,8 @@
     let used = 0;
     for (const f of fights) {
       if (f.result !== "win" && f.result !== "loss") continue;
-      const toRow = r => ({ level: r.level, types: r.types || [], hpFrac: 1, move: r.move || null });
-      const x = f.x || features({ mine: (f.mine || []).map(toRow), enemy: (f.enemy || []).map(toRow), boss: f.boss }, typeMult);
+      const toRow = r => ({ level: r.level, types: r.types || [], hpFrac: r.hpFrac == null ? 1 : r.hpFrac, move: r.move || null, baseStats: r.baseStats || null });
+      const x = (f.xv === FEAT_V && f.x) || features({ mine: (f.mine || []).map(toRow), enemy: (f.enemy || []).map(toRow), boss: f.boss }, typeMult);
       if (x) { learnFight(x, f.result === "win"); used++; }
     }
     brain.backfilled = true;
