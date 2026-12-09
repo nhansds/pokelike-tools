@@ -5,6 +5,7 @@
     stuckMs: 25000,
     battleStuckMs: 90000,
     healBelow: 0.6,
+    maxAutoRuns: 30, // stop after this many defeats in a row so a bad setup cannot loop forever
     // Trainer matchup thresholds on the team strength score (1 = even). Tune these after a few fights.
     avoidBelow: 0.6,
     cautionBelow: 0.9,
@@ -13,7 +14,10 @@
     defaultTargetBadges: 1
   };
 
-  const SAFE_PAUSE_SCREENS = new Set(["title-screen", "trainer-screen"]);
+  const AUTO_KEY = "pokelikeBotAutoRestart"; // set to "0" to stop the bot from starting new runs itself
+  const NEW_RUN_RE = /new (run|game|adventure)|start (run|game|adventure)|^\s*(play|start|begin|adventure|story)\b/i;
+  const AVOID_TITLE_RE = /continue|ranked|endless|weekly|challenge|daily|soul|spire|pokechain|advent|league|tower|monotype|settings|patch|credits|account|sign|login|pokedex|hall|shop|profile|achiev/i;
+  const AVOID_TRAINER_RE = /back|cancel|home|menu/i;
   const STARTER_KEY = "pokelikeBotStarter"; // change later via localStorage; default is for testing
   const DEFAULT_STARTER = "Bulbasaur";
   // Screens where the human decides; the bot just waits and resumes when the screen changes.
@@ -234,6 +238,8 @@
     let lastChangeAt = Date.now();
     let lastActionAt = 0;
     let note = "starting";
+    let defeats = 0;
+    let countedDefeat = false;
 
     function badge(text, tone) {
       let b = document.getElementById("pokelike-bot-badge");
@@ -287,20 +293,35 @@
 
       const bad = unsafeReason();
       if (bad) return halt(`unsafe mode: ${bad}`);
-      if (typeof state !== "object" || !state) { note = "no run yet"; return badge(`Bot on - ${note}`); }
+      const hasState = typeof state === "object" && !!state;
 
       const screen = screenId();
-      const badges = state.badges || 0;
-      const key = `${screen}|${badges}|${state.currentNode?.id}|${state.team?.map(m => m.currentHp).join(",")}`;
+      if (screen === "gameover-screen") { if (!countedDefeat) { countedDefeat = true; defeats++; } } else countedDefeat = false;
+      const badges = hasState ? (state.badges || 0) : 0;
+      const key = `${screen}|${badges}|${hasState ? state.currentNode?.id : ""}|${hasState ? state.team?.map(m => m.currentHp).join(",") : ""}`;
       if (key !== lastKey) { lastKey = key; lastChangeAt = Date.now(); }
       const idleFor = Date.now() - lastChangeAt;
 
-      if (badges >= targetBadges()) {
+      if (hasState && badges >= targetBadges() && screen !== "title-screen" && screen !== "trainer-screen") {
         return halt(`reached ${badges} badge(s)`, "good");
       }
 
       if (screen === "win-screen") return halt("run won");
-      if (SAFE_PAUSE_SCREENS.has(screen)) { note = "waiting for you to pick a starter"; return badge(`Bot on - ${note}`); }
+      if (screen === "title-screen" || screen === "trainer-screen") {
+        if (localStorage.getItem(AUTO_KEY) === "0") { note = "waiting for you to start a run"; return badge(`Bot on - ${note}`); }
+        if (defeats >= OPTIONS.maxAutoRuns) return halt(`${defeats} defeats in a row, stopping`);
+        if (Date.now() - lastActionAt < 800) return;
+        const items = clickablesIn(document.getElementById(screen));
+        const text = el => norm(el.innerText) + " " + el.id;
+        const pick = screen === "title-screen"
+          ? items.find(el => NEW_RUN_RE.test(text(el)) && !AVOID_TITLE_RE.test(text(el)))
+          : items.find(el => /confirm|start|go\b|begin|next/i.test(text(el)) && !AVOID_TRAINER_RE.test(text(el))) || items.find(el => !AVOID_TRAINER_RE.test(text(el)));
+        if (pick) { lastActionAt = Date.now(); clickEl(pick); note = `${screen.replace("-screen", "")}: ${norm(pick.innerText).slice(0, 24) || pick.id || "clicked"}`; }
+        else if (idleFor > 4000) return learn(screen);
+        else note = `${screen.replace("-screen", "")}: looking for the new run button`;
+        return badge(`Bot on (v${VERSION}) - defeats ${defeats}\n${note}`);
+      }
+      if (!hasState) { note = "no run yet"; return badge(`Bot on - ${note}`); }
 
       if (HUMAN_SCREENS.has(screen)) { note = `waiting for you (${screen.replace("-screen", "")})`; return badge(`Bot on - ${note}`); }
 
@@ -351,7 +372,7 @@
         else if (idleFor > 4000) return learn(screen);
         else note = `${screen}: looking`;
       }
-      badge(`Bot on (v${VERSION}) - badges ${badges}/${targetBadges()}\n${note}\nHP ${(hpRatio() * 100) | 0}%`);
+      badge(`Bot on (v${VERSION}) - badges ${badges}/${targetBadges()}, defeats ${defeats}\n${note}\nHP ${(hpRatio() * 100) | 0}%`);
     }
 
     return {
