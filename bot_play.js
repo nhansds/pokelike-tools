@@ -1181,7 +1181,11 @@
         if (typeof fid === "number" && fid !== dex.id) fin = statsOf(fid) || now;
       }
     } catch (_) {}
-    return 0.35 * carryOf(now) + 0.65 * carryOf(fin);
+    let finCarry = carryOf(fin);
+    if (/^eevee$/i.test(dex.name || "") && typeof EEVEELUTIONS === "object") {
+      for (const n of Object.keys(EEVEELUTIONS)) { const e = dexEntry(n); const bs = e && (e.baseStats || statsOf(e.id)); if (bs) finCarry = Math.max(finCarry, carryOf(bs)); }
+    }
+    return 0.35 * carryOf(now) + 0.65 * finCarry;
   }
   const cap = t => t.charAt(0).toUpperCase() + t.slice(1).toLowerCase();
   // The three cards on the catch screen: name, level, types (+ species data from the Pokedex).
@@ -1190,7 +1194,10 @@
     return [...(root?.querySelectorAll(".poke-card") || [])].filter(visible).map(el => {
       const name = norm(el.querySelector(".poke-name")?.innerText);
       const level = Number((norm(el.querySelector(".poke-level")?.innerText).match(/(\d+)/) || [])[1]) || 1;
-      let types = [...el.querySelectorAll(".type-badge")].map(b => cap(norm(b.innerText))).filter(Boolean);
+      // Only the card's own type row: the move line has a type badge too ("Magical Leaf GRASS").
+      const typeRow = el.querySelector(".poke-types");
+      let types = [...new Set([...(typeRow || el).querySelectorAll(".type-badge")].map(b => cap(norm(b.innerText))).filter(Boolean))];
+      if (!typeRow && types.length > 2) types = types.slice(0, 2);
       const dex = dexEntry(name);
       if (!types.length && dex) types = dex.types || [];
       return { el, name, level, types, bst: dex ? finalBst(dex.id) : 450, carry: carryScore(dex) };
