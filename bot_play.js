@@ -10,6 +10,9 @@
   };
 
   const SAFE_PAUSE_SCREENS = new Set(["title-screen", "trainer-screen", "starter-screen"]);
+  // Screens where the human decides; the bot just waits and resumes when the screen changes.
+  const HUMAN_SCREENS = new Set(["catch-screen", "item-screen"]);
+  const SKIP_BTN_RE = /\b(skip|no thanks|keep (my|current)|cancel|don.?t|leave|decline|pass)\b/i;
   const NEXT_BTN_RE = /^\s*(continue|next|ok|okay|done|close|skip|leave|confirm|take|keep|no thanks|got it)\b/i;
 
   const norm = s => String(s || "").replace(/\s+/g, " ").trim();
@@ -165,6 +168,8 @@
       if (screen === "win-screen") return halt("run won");
       if (SAFE_PAUSE_SCREENS.has(screen)) { note = "waiting for you to pick a starter"; return badge(`Bot on - ${note}`); }
 
+      if (HUMAN_SCREENS.has(screen)) { note = `waiting for you (${screen.replace("-screen", "")})`; return badge(`Bot on - ${note}`); }
+
       if (Date.now() - lastActionAt < 400) return;
 
       const stuckLimit = screen === "battle-screen" ? OPTIONS.battleStuckMs : OPTIONS.stuckMs;
@@ -178,6 +183,13 @@
         Promise.resolve(onNodeClick(node)).catch(e => console.warn("[Pokelike Bot] onNodeClick error", e));
       } else if (screen === "battle-screen") {
         note = "battle running";
+      } else if (screen === "swap-screen") {
+        // Always decline swaps.
+        const items = clickablesIn(document.getElementById(screen));
+        const skip = items.find(el => SKIP_BTN_RE.test(norm(el.innerText)) || SKIP_BTN_RE.test(el.id));
+        if (skip) { lastActionAt = Date.now(); clickEl(skip); note = `swap: skipped`; }
+        else if (idleFor > 3000) return learn(screen);
+        else note = "swap: looking for skip";
       } else if (screen === "badge-screen") {
         const btn = document.getElementById("btn-next-map");
         if (btn && visible(btn)) { lastActionAt = Date.now(); clickEl(btn); note = "next map"; }
