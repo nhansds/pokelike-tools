@@ -748,6 +748,13 @@
     // The smallest visible clickable things that name exactly one evolution.
     const els = [...document.querySelectorAll("button, [onclick], [data-evo], [data-species], .poke-card, .evo-option, .evo-choice, div, li")]
       .filter(el => visible(el) && el.offsetWidth < 600 && re.test(el.innerText || ""));
+    // The game's own choice cards (shown over the battle screen after the fight that evolves Eevee).
+    const cards = [...document.querySelectorAll(".evo-choice-card")].filter(visible);
+    if (cards.length >= 2) {
+      const byCard = {};
+      for (const el of cards) { const m = (el.innerText || "").match(re); if (m && !byCard[m[0].toLowerCase()]) byCard[m[0].toLowerCase()] = el; }
+      if (Object.keys(byCard).length >= 2) return chooseEevee(byCard);
+    }
     const named = els.filter(el => { const m = (el.innerText || "").match(new RegExp(re.source, "gi")); return m && new Set(m.map(x => x.toLowerCase())).size === 1; });
     const byName = {};
     for (const el of named) {
@@ -764,6 +771,10 @@
     let box = byName[names[0]];
     while (box && !names.every(n => box.contains(byName[n]))) box = box.parentElement;
     if (!box || screenId() === "battle-screen" || box.closest("#team-bar, .battle-field") || !/eevee|evolv/i.test(box.innerText || "")) return null;
+    return chooseEevee(byName);
+  }
+  function chooseEevee(byName) {
+    const names = Object.keys(byName);
     const b = window.__pokelikeBrain;
     const team = (state.team || []).filter(m => m && !/eevee/i.test(m.name || "")).map(m => ({ name: m.name, types: m.types || [], level: m.level, bst: finalBst(m.speciesId) }));
     const gyms = gymList().concat(eliteList());
@@ -1423,6 +1434,10 @@
       }
       if (!hasState && screen !== "starter-screen") { note = "no run yet"; return badge(`Bot on - ${note}`); }
 
+      if (hasState && Date.now() - lastActionAt >= 800) {
+        const ev = handleEeveeChoice();
+        if (ev) { note = ev; return badge(`Bot on (v${VERSION}) - ${note}`); }
+      }
       if (hasState) {
         const evoNote = handleEvolution();
         if (evoNote) { note = evoNote; return badge(`Bot on (v${VERSION}) - ${note}`); }
@@ -1432,10 +1447,6 @@
         if (tmNote) { note = tmNote; return badge(`Bot on (v${VERSION}) - ${note}`); }
       }
       if (screen === "item-screen" && hasState) { note = handleItemScreen(); return badge(`Bot on (v${VERSION}) - ${note}`); }
-      if (hasState && Date.now() - lastActionAt >= 800) {
-        const ev = handleEeveeChoice();
-        if (ev) { note = ev; return badge(`Bot on (v${VERSION}) - ${note}`); }
-      }
       if (screen === "catch-screen" && hasState) { note = handleCatchScreen(); return badge(`Bot on (v${VERSION}) - ${note}`); }
       if (HUMAN_SCREENS.has(screen)) { note = `waiting for you (${screen.replace("-screen", "")})`; return badge(`Bot on - ${note}`); }
 
