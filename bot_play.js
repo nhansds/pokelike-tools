@@ -724,7 +724,14 @@
         pending = { id: node.id, key: window.__pokelikeBrain ? window.__pokelikeBrain.nodeKey(node.type, tmWouldHelp()) : node.type, before: snapTeam(), at: Date.now() };
         Promise.resolve(onNodeClick(node)).catch(e => console.warn("[Pokelike Bot] onNodeClick error", e));
       } else if (screen === "battle-screen") {
-        note = "battle running";
+        // Battles play themselves; but if the battle has been still for a while, a button may be waiting
+        // (continue after the result, a level-up / evolution note...). Never press run / flee / forfeit.
+        const btn = idleFor > 5000 && findButtonAnywhere(/^\s*(continue|next|ok|okay|done|close|got it|confirm|fight|start|go)\b/i);
+        if (btn && !/\b(run|flee|forfeit|give up|surrender|quit)\b/i.test(norm(btn.innerText))) {
+          lastActionAt = Date.now(); clickEl(btn);
+          note = `battle: clicked "${norm(btn.innerText).slice(0, 20)}"`;
+          console.log(`[Pokelike Bot] battle screen was still for ${(idleFor / 1000) | 0}s, clicked "${norm(btn.innerText).slice(0, 30)}"`);
+        } else note = "battle running";
       } else if (screen === "starter-screen") {
         const want = localStorage.getItem(STARTER_KEY) || DEFAULT_STARTER;
         const cards = clickablesIn(document.getElementById(screen));
