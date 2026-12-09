@@ -438,10 +438,25 @@
     return pointsFor(ctx.pBoss == null ? 0.5 : ctx.pBoss) * brain.w[1] * Math.log((L + 1) / L);
   }
   const expectedLevels = type => Math.max(0, expected(type).dLevel || 0);
+  // Numbers the route planner needs, in log-odds of beating the gym (see evaluate).
+  function planParams(ctx) {
+    const L = Math.max(ctx.avgLevel || 5, 1);
+    const n = Math.max(ctx.teamSize || 1, 1);
+    return {
+      perLevel: brain.w[1] * Math.log((L + 1) / L),
+      perTier: brain.w[2] * Math.log(tierMult()),
+      perMember: -brain.w[5] * Math.log((n + 1) / n),
+      perHp: brain.w[4],
+      death: DEATH,
+      carry: DEATH * 0.15, // what a level is worth for the gyms after this one, even when this gym is safe
+      expected: key => expected(key),
+      nodeKey
+    };
+  }
   function foesFor(type) { return Math.max(1, Math.round(expected(type).foes || 1)); }
   function reset() { brain = fresh(); save(); }
 
-  const api = { features, predictWin, learnFight, nodeKey, recordNode, recordFoes, learnTier, tierMult, recordRun, newRun, scoreCatch, recordCatch, scoreItem, recordItem, isUsable: id => USABLE.has(id), heldEffect, evaluate, levelValue, expectedLevels, backfill, foesFor, summary, reset, raw: () => brain, FEATURES };
+  const api = { features, predictWin, learnFight, nodeKey, recordNode, recordFoes, learnTier, tierMult, recordRun, newRun, scoreCatch, recordCatch, scoreItem, recordItem, isUsable: id => USABLE.has(id), heldEffect, evaluate, levelValue, expectedLevels, planParams, backfill, foesFor, summary, reset, raw: () => brain, FEATURES };
   root.__pokelikeBrain = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(typeof window !== "undefined" ? window : globalThis);

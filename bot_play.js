@@ -643,13 +643,100 @@
         t: new Date().toISOString(), run: state.runSeed, map: state.currentMap, badges: state.badges, why,
         team: (state.team || []).filter(Boolean).map(m => `${m.name} Lv${m.level} ${m.maxHp ? Math.round(Math.max(0, m.currentHp) / m.maxHp * 100) : "?"}%${m.heldItem ? " @" + (m.heldItem.name || m.heldItem.id) : ""}`),
         gymWin: pct(ctx.pBoss), gymWinHealed: pct(ctx.pBossHealed), hp: pct(ctx.hpMean), fainted: ctx.fainted,
-        options: options.map(o => ({ ...nodeInfo(o.n), score: o.score != null ? +o.score.toFixed(1) : undefined, win: pct(o.pWin) ?? undefined, toCenter: o.toCenter || undefined, levelsAhead: o.ahead != null ? +o.ahead.toFixed(1) : undefined })),
+        options: options.map(o => ({ ...nodeInfo(o.n), score: o.score != null ? +o.score.toFixed(1) : undefined, win: pct(o.pWin) ?? undefined, toCenter: o.toCenter || undefined, levelsAhead: o.ahead != null ? +o.ahead.toFixed(1) : undefined,
+          ...(o.plan ? { badge: Math.round(o.plan.surv * o.plan.pBoss * 100), reachGym: Math.round(o.plan.surv * 100), gymWinThen: Math.round(o.plan.pBoss * 100), path: o.plan.path.join(">") } : {}) })),
         chose: chosen.id
       };
       const list = JSON.parse(localStorage.getItem(ROUTES_KEY) || "[]");
       list.push(entry);
       localStorage.setItem(ROUTES_KEY, JSON.stringify(list.slice(-400)));
     } catch (_) {}
+  }
+
+  // Careful win chance for a fight node with the team as it is now: the learned model, capped by the fight
+  // simulation when the foes' stats are known. A "?" is planned as a possible trainer.
+  function nodeFightEstimate(n, b) {
+    let foes = null, fightX = null, pCap = null;
+    try { foes = nodeFoes(n.type === "question" ? { ...n, type: "trainer" } : n, b); } catch (_) {}
+    fightX = foesFight(foes, false);
+    try { if (foes && foes[0] && foes[0].baseStats) { const sim = simulateGym(foes, false); if (sim) pCap = sim.p; } } catch (_) {}
+    return { fightX, pCap };
+  }
+
+  // ---- Route planning ----
+  // Plays out every path from each reachable node to the gym and scores it by the chance of getting the badge:
+  // survive every fight on the way (lost fight = run over), then beat the gym with the levels, move upgrades,
+  // catches and HP the path leaves us with (a Pokemon Center on the way refills HP). Levels also count a little
+  // for the gyms after this one. Re-planned at every step, so the bot changes path when a fight goes badly.
+  function planRoute(b, ctx, starts) {
+    const map = state.map;
+    if (!map || !map.nodes || !Array.isArray(map.edges) || typeof b.planParams !== "function") return null;
+    const P = b.planParams(ctx);
+    const kids = {};
+    for (const e of map.edges) (kids[e.from] = kids[e.from] || []).push(e.to);
+    const logit = p => { const q = Math.min(Math.max(p, 1e-4), 1 - 1e-4); return Math.log(q / (1 - q)); };
+    const sig = z => 1 / (1 + Math.exp(-z));
+    const hpNow = ctx.hpMean == null ? 1 : ctx.hpMean;
+    const zNow = logit(ctx.pBoss == null ? 0.5 : ctx.pBoss);
+    const zHealed = ctx.pBossHealed != null ? logit(ctx.pBossHealed) : zNow;
+    // Gym chance by the HP we arrive with: full HP = the healed chance, less HP lowers it along the line
+    // through the chance now (or the model's HP weight when we are at full HP now).
+    const hpSlope = hpNow < 0.97 && zHealed > zNow ? Math.max((zHealed - zNow) / (1 - hpNow), P.perHp * 0.5) : P.perHp;
+    const bossZ = h => zHealed - hpSlope * (1 - h);
+    const fightCache = {};
+    const fightP = n => {
+      if (!(n.id in fightCache)) {
+        const { fightX, pCap } = nodeFightEstimate(n, b);
+        let p = Math.min(fightX ? b.predictWin(fightX) : 0.95, pCap != null ? pCap : 1);
+        fightCache[n.id] = p;
+      }
+      return fightCache[n.id];
+    };
+    const qShare = (() => { const q = P.expected("question"), t = P.expected("trainer"); return Math.min(0.7, Math.max(0.25, t.dLevel > 0 ? q.dLevel / t.dLevel : 0.4)); })();
+    const alive = Math.max(1, (ctx.teamSize || 1) - (ctx.fainted || 0));
+    const freeHolders = (state.team || []).filter(m => m && m.currentHp > 0 && !m.heldItem).length;
+    let paths = 0;
+    const walk = (id, acc, firstFainted) => {
+      if (paths > 20000) return null;
+      const n = map.nodes[id];
+      if (!n) return null;
+      if (n.type === "boss") {
+        paths++;
+        const pBoss = sig(bossZ(acc.h) + P.perLevel * acc.lv + P.perTier * acc.tiers + P.perMember * acc.members);
+        return { u: acc.surv * (P.death * pBoss + P.carry * P.perLevel * acc.lv) + acc.bias, pBoss, surv: acc.surv, lv: acc.lv, h: acc.h, path: acc.path.concat(n.type) };
+      }
+      const a = { ...acc, path: acc.path.concat(n.type) };
+      const key = P.nodeKey(n.type, ctx.canTm);
+      const e = P.expected(key);
+      if (n.type === "battle" || n.type === "trainer" || n.type === "question") {
+        let z = logit(fightP(n)) + P.perLevel * acc.lv + P.perHp * (acc.h - hpNow);
+        // Fainted members are no backup until healed.
+        let p = sig(z);
+        if (firstFainted && !acc.healed) p = Math.pow(p, 1 + ctx.fainted / alive);
+        const loss = n.type === "question" ? qShare * (1 - p) : 1 - p;
+        a.surv *= 1 - loss;
+      }
+      a.lv += Math.max(0, e.dLevel);
+      a.h = Math.max(0.05, Math.min(1, acc.h + (e.dHp || 0)));
+      if (n.type === "pokecenter") { a.h = 1; a.healed = true; }
+      if (ctx.canTm) a.tiers += (e.dTier || 0) * 2 / (alive + 1);
+      // A held item is worth about half a move tier for its holder (more if someone holds nothing yet).
+      if (n.type === "item") a.tiers += (freeHolders > a.items ? 0.5 : 0.15) * 2 / (alive + 1), a.items++;
+      if (ctx.teamRoom > 0 && a.members < ctx.teamRoom) a.members += e.dTeam || 0;
+      a.bias += n.type === "trade" ? -40 : 0;
+      let best = null;
+      for (const k of kids[id] || []) {
+        const r = walk(k, a, firstFainted);
+        if (r && (!best || r.u > best.u)) best = r;
+      }
+      return best;
+    };
+    const out = {};
+    for (const n of starts) {
+      const r = walk(n.id, { surv: 1, lv: 0, tiers: 0, members: 0, items: 0, h: hpNow, bias: 0, path: [], healed: false }, (ctx.fainted || 0) > 0);
+      if (r) out[n.id] = r;
+    }
+    return Object.keys(out).length ? out : null;
   }
 
   function pickNodeLearned(b) {
@@ -689,6 +776,17 @@
       }
       return { n, ev, s: ev.score + Math.random() * 0.5 };
     }).sort((a, z) => z.s - a.s);
+    // Whole-path plan first; the one-step scores above are the fallback (and break ties).
+    let plan = null;
+    try { plan = planRoute(b, ctx, nodes); } catch (e) { console.warn("[Pokelike Bot] route plan failed", e); }
+    if (plan && rows.every(r => plan[r.n.id])) {
+      rows.forEach(r => { r.plan = plan[r.n.id]; });
+      rows.sort((a, z) => (z.plan.u - a.plan.u) || (z.s - a.s));
+      logRoute(ctx, rows.map(r => ({ n: r.n, score: r.ev.score, pWin: r.ev.pWin, toCenter: !!r.ev.toCenter, plan: r.plan })), rows[0].n, "best path");
+      console.log(`[Pokelike Bot] route plan (gym win now ${(ctx.pBoss * 100).toFixed(0)}%, HP ${(ctx.hpMean * 100).toFixed(0)}%) -> ` +
+        rows.map(r => `${r.n.type} ${r.n.id}: badge ${(r.plan.surv * r.plan.pBoss * 100).toFixed(0)}% via ${r.plan.path.join(" > ")}`).join(" | ") + ` => ${rows[0].n.type}`);
+      return rows[0].n;
+    }
     logRoute(ctx, rows.map(r => ({ n: r.n, score: r.ev.score, pWin: r.ev.pWin, toCenter: !!r.ev.toCenter, ahead: r.ev.ahead })), rows[0].n, "best score");
     console.log(`[Pokelike Bot] route (gym win ${(ctx.pBoss * 100).toFixed(0)}%${ctx.sim ? ` [sim: ${ctx.sim.ours.join(", ")} vs ${ctx.sim.theirs.join(", ")}]` : ""}, HP ${(ctx.hpMean * 100).toFixed(0)}%) -> ` +
       rows.map(r => `${r.n.type} ${r.n.id}: ${r.ev.score.toFixed(1)}${r.ev.pWin != null ? ` win ${(r.ev.pWin * 100).toFixed(0)}%` : ""}${r.ev.toCenter ? " (to center)" : ""}`).join(" | ") + ` => ${rows[0].n.type}`);
