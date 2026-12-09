@@ -331,9 +331,18 @@
     const dHp = type === "pokecenter" ? Math.max(0, 1 - (ctx.hpMean == null ? 1 : ctx.hpMean)) : e.dHp;
     let pLoss = e.lost;
     let pWin = null;
-    if (FIGHT_TYPES.has(type) && (fightX || pCap != null)) {
+    if ((FIGHT_TYPES.has(type) || type === "question") && (fightX || pCap != null)) {
       pWin = Math.min(fightX ? predictWin(fightX) : 1, pCap != null ? pCap : 1); // the more careful estimate
-      pLoss = 1 - pWin;
+      // The model only sees the lead. With fainted members there is no backup if the lead goes down.
+      const f = Math.max(0, ctx.fainted || 0);
+      if (f > 0) pWin = Math.pow(pWin, 1 + f / Math.max(1, n - f));
+      if (type === "question") {
+        // A "?" can turn into a trainer fight: weigh that fight by how often a "?" has been one.
+        const q = expected("question"), t = expected("trainer");
+        const share = Math.min(0.7, Math.max(0.25, t.dLevel > 0 ? q.dLevel / t.dLevel : 0.4));
+        pLoss = Math.max(pLoss, share * (1 - pWin));
+        pWin = 1 - pLoss;
+      } else pLoss = 1 - pWin;
     }
     let gain = points * (e.dLevel * perLevel + dTier * perTier + dHp * perHp + dTeam * perMember);
     // Healing is worth at least what it adds to our chance of beating the gym (fainted members included).

@@ -386,6 +386,25 @@
     return { p, won: j >= theirs.length, margin, ours: ours.map(o => `${o.name} ${Math.max(0, Math.round(100 * o.hp / o.max))}%`), theirs: theirs.map(t => `${t.name} ${Math.max(0, Math.round(100 * t.hp / t.max))}%`) };
   }
 
+  // Is there an unvisited Pokemon Center reachable from this node (before the gym)?
+  function centerAhead(id) {
+    const map = state.map;
+    if (!map || !map.nodes || !Array.isArray(map.edges)) return false;
+    const seen = new Set([id]), queue = [id];
+    while (queue.length) {
+      const cur = queue.shift();
+      for (const e of map.edges) {
+        if (e.from !== cur || seen.has(e.to)) continue;
+        seen.add(e.to);
+        const node = map.nodes[e.to];
+        if (!node || node.type === "boss") continue;
+        if (node.type === "pokecenter" && !node.visited) return true;
+        queue.push(e.to);
+      }
+    }
+    return false;
+  }
+
   function pickNodeLearned(b) {
     const nodes = getAccessibleNodes(state.map);
     if (!nodes.length) return null;
@@ -396,20 +415,27 @@
       console.log(`[Pokelike Bot] route -> pokecenter ${center.id} (${ctx.fainted} fainted, HP ${(ctx.hpMean * 100).toFixed(0)}%, gym win ${(ctx.pBoss * 100).toFixed(0)}% -> ${ctx.pBossHealed != null ? (ctx.pBossHealed * 100).toFixed(0) : "?"}% healed)`);
       return center;
     }
+    const hurt = ctx.fainted > 0 || ctx.hpMean < OPTIONS.healBelow;
     const rows = nodes.map(n => {
       let fightX = null;
       let pCap = null;
-      if (n.type === "trainer" || n.type === "battle") {
-        const foes = nodeFoes(n, b);
+      if (n.type === "trainer" || n.type === "battle" || n.type === "question") {
+        let foes = null;
+        try { foes = nodeFoes(n.type === "question" ? { ...n, type: "trainer" } : n, b); } catch (_) {}
         fightX = foesFight(foes, false);
         // Only simulate when we know the foes' real stats (gyms); guessed stats made easy fights look like coin flips.
         try { if (foes && foes[0] && foes[0].baseStats) { const sim = simulateGym(foes, false); if (sim) pCap = sim.p; } } catch (_) {}
       }
       const ev = b.evaluate({ type: n.type, fightX, pCap }, ctx);
+      // Hurt team, no Pokemon Center right here: prefer paths that still lead to one before the gym.
+      if (hurt && n.type !== "pokecenter" && centerAhead(n.id)) {
+        const bonus = Math.max(10, 150 * Math.max(0, (ctx.pBossHealed ?? 1) - ctx.pBoss)) * 0.6;
+        ev.score += bonus; ev.toCenter = true;
+      }
       return { n, ev, s: ev.score + Math.random() * 0.5 };
     }).sort((a, z) => z.s - a.s);
     console.log(`[Pokelike Bot] route (gym win ${(ctx.pBoss * 100).toFixed(0)}%${ctx.sim ? ` [sim: ${ctx.sim.ours.join(", ")} vs ${ctx.sim.theirs.join(", ")}]` : ""}, HP ${(ctx.hpMean * 100).toFixed(0)}%) -> ` +
-      rows.map(r => `${r.n.type} ${r.n.id}: ${r.ev.score.toFixed(1)}${r.ev.pWin != null ? ` win ${(r.ev.pWin * 100).toFixed(0)}%` : ""}`).join(" | ") + ` => ${rows[0].n.type}`);
+      rows.map(r => `${r.n.type} ${r.n.id}: ${r.ev.score.toFixed(1)}${r.ev.pWin != null ? ` win ${(r.ev.pWin * 100).toFixed(0)}%` : ""}${r.ev.toCenter ? " (to center)" : ""}`).join(" | ") + ` => ${rows[0].n.type}`);
     return rows[0].n;
   }
 
