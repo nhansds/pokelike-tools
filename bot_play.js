@@ -476,8 +476,12 @@
     if (n.type === "legendary") {
       // A legendary fight (e.g. Mewtwo): one Pokemon with ~600 base stats, a few levels above the map's
       // wild Pokemon. Losing it ends the run like any other fight. Its species is unknown, so no types.
+      // Seen: Mewtwo L47 vs a Lv48-72 team, Entei L60 vs a Lv52-68 team (Flamethrower at 120 power): about our
+      // our average level or a bit below, with a top-tier move. The map's own level can be far lower, so take the higher guess.
       const lvl = enemyLevelFor(n) || Math.round(((state.team || []).reduce((s, m) => s + (m.level || 5), 0) / Math.max(1, (state.team || []).length)) * 0.7);
-      return [{ types: [], level: lvl + 3, baseStats: { hp: 100, atk: 110, def: 90, speed: 115, special: 135, spdef: 90 }, name: "legendary" }];
+      const alive = (state.team || []).filter(m => m && m.currentHp > 0);
+      const avg = alive.length ? alive.reduce((x, m) => x + (m.level || 5), 0) / alive.length : 0;
+      return [{ types: [], level: Math.max(lvl + 3, Math.round(avg) - 2), moveTier: 2, baseStats: { hp: 100, atk: 110, def: 90, speed: 115, special: 135, spdef: 90 }, name: "legendary" }];
     }
     if (n.type === "silver") { const f = silverFoes(); if (f) return f; }
     if (RIVAL_TYPES.has(n.type)) {
@@ -931,12 +935,18 @@
         // Fainted members are no backup until healed.
         let p = sig(z);
         if (firstFainted && !acc.healed) p = Math.pow(p, 1 + ctx.fainted / alive);
+        // A legendary is optional and a loss ends the run (Entei wiped a team that went in at 59% HP with its
+        // carry fainted): only worth it with a healthy team.
+        if (n.type === "legendary" && !acc.healed && (firstFainted || acc.h < 0.85)) p *= 0.5;
         const loss = n.type === "question" ? qShare * (1 - p) : 1 - p;
         a.surv *= 1 - loss;
       }
       a.lv += Math.max(0, e.dLevel);
       a.h = Math.max(0.05, Math.min(1, acc.h + (e.dHp || 0)));
-      if (n.type === "pokecenter" || n.type === "silver") { a.h = 1; a.healed = true; } // Silver heals the team after a win
+      if (n.type === "pokecenter") { a.h = 1; a.healed = true; }
+      // Silver heals after a win, but a run where it did not bring a fainted Typhlosion back went into Morty with
+      // two fainted members: count it as healing the living only (fainted ones still need a Pokemon Center).
+      if (n.type === "silver") a.h = Math.max(a.h, 0.9);
       if (ctx.canTm) a.tiers += (e.dTier || 0) * 2 / (alive + 1);
       // A held item is worth about half a move tier for its holder (more if someone holds nothing yet).
       if (n.type === "item") a.tiers += (freeHolders > a.items ? 0.5 : 0.15) * 2 / (alive + 1), a.items++;
