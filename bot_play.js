@@ -254,6 +254,7 @@
     return { strength: parts.reduce((a, b) => a + b, 0) / parts.length, enemyLevel };
   }
   let warnedNoTypes = false;
+  let elitePrepDone = null;
 
   // ---- Learned decisions ----
   // Game objects -> plain rows the brain understands.
@@ -332,6 +333,7 @@
     if (n.type === "boss") {
       const gym = nextGym();
       const lvl = enemyLevelFor(n);
+      if (gym && gym.elite) return gym.team.map(f => ({ ...f }));
       if (gym && gym.team.length) {
         const top = Math.max(...gym.team.map(f => f.level || 1));
         const scale = (lvl || top) / top;
@@ -547,8 +549,26 @@
       return (Array.isArray(list) ? list : []).map(g => ({ type: g.type, moveTier: g.moveTier, team: (g.team || []).map(m => ({ types: m.types || [], level: m.level, baseStats: m.baseStats || null, speciesId: m.speciesId, name: m.name })) }));
     } catch (_) { return []; }
   }
-  // The gym leader at the end of the current map (null in modes whose gym list we can't read).
+  // Elite Four + Champion for the current region (read-only game data), fought back to back without healing.
+  function eliteList() {
+    try {
+      const list = state.gen6Mode ? (typeof KALOS_ELITE_4 !== "undefined" ? KALOS_ELITE_4 : null)
+        : state.gen5Mode ? (typeof UNOVA_ELITE_4 !== "undefined" ? UNOVA_ELITE_4 : null)
+        : state.gen4Mode ? (typeof SINNOH_ELITE_4 !== "undefined" ? SINNOH_ELITE_4 : null)
+        : state.gen3Mode ? (typeof HOENN_ELITE_4 !== "undefined" ? HOENN_ELITE_4 : null)
+        : state.gen2Mode ? null // Johto uses its own Elite Four code
+        : (typeof ELITE_4 !== "undefined" ? ELITE_4 : null);
+      return (Array.isArray(list) ? list : []).map(g => ({ name: g.name, type: g.type, moveTier: 2, team: (g.team || []).map(m => ({ types: m.types || [], level: m.level, baseStats: m.baseStats || null, speciesId: m.speciesId, name: m.name })) }));
+    } catch (_) { return []; }
+  }
+  const atElite = () => (state.currentMap || 0) >= 8;
+  // The gym leader at the end of the current map (null in modes whose gym list we can't read). On the Elite
+  // Four map: every remaining Elite Four member and the Champion as one long team, since HP carries over.
   function nextGym() {
+    if (atElite()) {
+      const rest = eliteList().slice(state.eliteIndex || 0);
+      if (rest.length) return { type: "Elite Four", moveTier: 2, elite: true, name: rest.map(e => e.name).join(", "), team: rest.flatMap(e => e.team.map(m => ({ ...m, moveTier: 2 }))) };
+    }
     const gyms = gymList();
     if (!gyms.length) return null;
     return gyms[Math.min(Math.max(state.currentMap || 0, 0), gyms.length - 1)] || null;
@@ -965,8 +985,8 @@
         return "catch: team full, waiting for you";
       }
       const team = (state.team || []).filter(Boolean).map(m => ({ name: m.name, types: m.types || [], level: m.level, bst: finalBst(m.speciesId) }));
-      const gyms = gymList();
-      const next = Math.min(Math.max(state.currentMap || 0, 0), Math.max(gyms.length - 1, 0));
+      const gyms = gymList().concat(eliteList()); // the Elite Four and the Champion count as later "gyms"
+      const next = Math.min(Math.max(state.currentMap || 0, 0) + (atElite() ? state.eliteIndex || 0 : 0), Math.max(gyms.length - 1, 0));
       const ranked = cards.map(c => ({ c, r: b.scoreCatch(c, team, gyms, next, typeMult) })).sort((x, y) => y.r.score - x.r.score);
       console.log(`[Pokelike Bot] catch (next gym: ${gyms[next]?.type || "?"}) -> ` + ranked.map(({ c, r }) =>
         `${c.name} [${c.types.join("/")}] ${r.score.toFixed(2)} (potential ${r.potential.toFixed(2)}, coverage ${r.coverage.toFixed(2)}, defense ${r.defense.toFixed(2)}, learned ${r.learned.toFixed(2)})`).join(" | ") + ` => ${ranked[0].c.name}`);
@@ -1191,6 +1211,32 @@
         if (skip) { lastActionAt = Date.now(); clickEl(skip); note = "wonder trade: declined"; }
         else if (idleFor > 3000) return learn(screen);
         else note = "wonder trade: looking for skip";
+      } else if (screen === "elite-prep-screen") {
+        // Before an Elite Four fight: put the best answer to this opponent in front, then press the fight button.
+        const foe = eliteList()[state.eliteIndex || 0];
+        const key = `${state.runSeed}:${state.eliteIndex || 0}`;
+        if (foe && elitePrepDone !== key) {
+          elitePrepDone = key;
+          const lead = bestLead(foe.team.map(f => ({ ...f, moveTier: 2 })));
+          if (lead.idx > 0 && lead.gain > 1.03 && typeof swapPartyLeadWith === "function") {
+            const was = state.team[0]?.name;
+            try { swapPartyLeadWith(lead.idx); } catch (_) {}
+            console.log(`[Pokelike Bot] lead for ${foe.name} (${foe.type}): ${state.team[0]?.name} instead of ${was}`);
+            lastActionAt = Date.now(); note = `elite prep: lead ${state.team[0]?.name}`;
+            return;
+          }
+          console.log(`[Pokelike Bot] lead for ${foe.name} (${foe.type}): keeping ${state.team[0]?.name}`);
+        }
+        if (Date.now() - lastActionAt < 800) return;
+        const root = document.getElementById("elite-prep-screen");
+        const btns = [...(root?.querySelectorAll("button") || [])].filter(visible);
+        const fight = btns.find(el => /\b(fight|battle|start|ready|go|challenge)\b/i.test(norm(el.innerText))) || btns.find(el => /primary/.test(el.className));
+        if (fight) { lastActionAt = Date.now(); clickEl(fight); note = `elite: fight ${foe ? foe.name : ""}`; }
+        else if (idleFor > 4000) return learn(screen);
+        else note = "elite prep: looking for the fight button";
+      } else if (screen === "transition-screen") {
+        note = "between Elite Four battles"; // the game moves on by itself after 2 seconds
+        if (idleFor > 8000) { const b = findContinueAnywhere() || findButtonAnywhere(NEXT_BTN_RE); if (b) { lastActionAt = Date.now(); clickEl(b); } }
       } else if (screen === "badge-screen") {
         const btn = document.getElementById("btn-next-map");
         const next = btn && visible(btn) ? btn : findButtonAnywhere(/next\s*map|continue/i);
