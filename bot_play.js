@@ -726,14 +726,18 @@
       if (/holding/i.test(click.innerText || "")) {
         if (closeBtn) { lastActionAt = Date.now(); clickEl(closeBtn); return `${name}: already on ${target.name}`; }
       }
+      // Remember the Pokemon as it is before an evolution item, to wait until it has changed.
+      const before = usable && (id === "moon_stone" || id === "rare_candy") ? (state.team || [])[target.idx] : null;
+      const snap = before ? { uid: before._uid, ref: before, name: before.name, species: before.speciesId } : null;
       lastActionAt = Date.now();
       clickEl(click);
-      console.log(`[Pokelike Bot] ${verb} ${name} -> ${target.name} Lv${target.level} (value ${r.score.toFixed(1)})`);
-      if (usable && (id === "moon_stone" || id === "rare_candy")) {
-        const m = (state.team || [])[target.idx];
+      if (snap && (before.name !== snap.name || before.speciesId !== snap.species)) {
+        console.log(`[Pokelike Bot] ${snap.name} evolved into ${before.name}`);
+      } else if (snap) {
         // Rare Candy only evolves sometimes, so it waits less.
-        if (m) evoWait = { uid: m._uid, ref: m, name: m.name, species: m.speciesId, until: Date.now() + (id === "moon_stone" ? 12000 : 4000) };
+        evoWait = { ...snap, until: Date.now() + (id === "moon_stone" ? 12000 : 4000) };
       }
+      console.log(`[Pokelike Bot] ${verb} ${name} -> ${target.name} Lv${target.level} (value ${r.score.toFixed(1)})`);
       return `${verb} ${name} on ${target.name}`;
     }
 
