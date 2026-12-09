@@ -598,6 +598,32 @@
     const order = greedy.concat(down);
     return { order, sim: null, simulated: false, quality: orderQuality(order, score) };
   }
+  // Elite Four: the fights come back to back with no heal, so an order is judged on the whole run that is
+  // left (this fight, then each later one with the HP that is left over), not just on this fight.
+  // Later fights reuse the same order, minus whoever fainted. Score: fights won in a row, then HP left.
+  function gauntletOrder(fights) {
+    const team = (state.team || []).filter(Boolean);
+    if (!fights.length || team.length < 2 || !fights.every(f => f.every(x => x.baseStats))) return null;
+    const alive = team.map((m, i) => i).filter(i => team[i].currentHp > 0);
+    const down = team.map((m, i) => i).filter(i => !alive.includes(i));
+    const run = order => {
+      let hp = team.map(m => Math.max(0, m.currentHp || 0)), wins = 0, first = null;
+      for (const foes of fights) {
+        const sim = simOnce(foes, false, order, hp);
+        if (!first) first = sim;
+        if (!sim || !sim.won) return { key: wins * 10 + (sim ? sim.p : 0), first, wins };
+        wins++; hp = sim.hpLeft;
+      }
+      const left = hp.reduce((t, h, i) => t + h / (team[i].maxHp || 1), 0) / team.length;
+      return { key: wins * 10 + 1 + left, first, wins };
+    };
+    let best = null;
+    for (const p of permutations(alive)) {
+      const order = p.concat(down), r = run(order);
+      if (!best || r.key > best.key + 1e-9) best = { ...r, order };
+    }
+    return best;
+  }
   // Later slots matter less: the lead fights most, the next one only if the lead falls, and so on.
   function orderQuality(order, score) { return order.reduce((q, i, k) => q + score(i) / Math.pow(2, k), 0); }
   // Rearrange the team to this order with the game's own swap (lead <-> slot n), as dragging would.
@@ -743,14 +769,16 @@
     console.log(`[Pokelike Bot] handicap now: all fights +${(handicap["*"] || 0).toFixed(1)} lv${boss ? `, ${k} +${(handicap[k] || 0).toFixed(1)} lv` : ""}`);
   }
   window.__pokelikeHandicap = { get: () => ({ ...handicap }), reset: () => { handicap = {}; localStorage.removeItem(HANDICAP_KEY); } };
-  function simOnce(foes, healed, order) {
+  // hpNow (optional): HP per team index to start from, for chaining fights with no heal in between.
+  function simOnce(foes, healed, order, hpNow) {
     if (!foes || !foes.length) return null;
     foes = foes.map(f => (f.baseStats ? f : { ...f, baseStats: DEFAULT_BS, types: f.types && f.types.length ? f.types : ["Normal"] }));
     const team = (state.team || []).filter(Boolean);
-    const ours = order.map(i => team[i]).filter(m => healed || m.currentHp > 0).map(m => {
-      const bs = m.baseStats || {};
+    const startHp = (m, i) => (hpNow ? hpNow[i] : healed ? (m.maxHp || hpAt((m.baseStats || {}).hp, m.level)) : Math.max(0, m.currentHp || 0));
+    const ours = order.filter(i => team[i] && startHp(team[i], i) > 0).map(i => {
+      const m = team[i], bs = m.baseStats || {};
       const max = m.maxHp || hpAt(bs.hp, m.level);
-      return { name: m.name, level: m.level, types: m.types || [], bs, mv: simMove(m), hp: healed ? max : Math.max(0, m.currentHp), max };
+      return { idx: i, name: m.name, level: m.level, types: m.types || [], bs, mv: simMove(m), hp: startHp(m, i), max };
     });
     const extra = handicapFor(foes);
     const theirs = foes.map(f => {
@@ -759,7 +787,7 @@
       const max = hpAt(bs.hp, lv);
       return { name: f.name, level: lv, types: f.types || [], bs, mv: foeMove(f), hp: max, max };
     });
-    if (!ours.length) return { p: 0, ours: [], theirs: theirs.map(t => t.name) };
+    if (!ours.length) return { p: 0, won: false, margin: -1, hpLeft: team.map(() => 0), ours: [], theirs: theirs.map(t => t.name) };
     let i = 0, j = 0, turns = 0;
     while (i < ours.length && j < theirs.length && turns++ < 500) {
       const a = ours[i], d = theirs[j];
@@ -776,7 +804,9 @@
     const margin = left(ours) * (ours.length / Math.max(team.length, 1)) - left(theirs);
     // Fights are noisy (crits, misses, statuses): a narrow simulated win is far from certain.
     const p = 1 / (1 + Math.exp(-8 * (margin + (j >= theirs.length ? 0.05 : -0.05))));
-    return { p, won: j >= theirs.length, margin, ours: ours.map(o => `${o.name} ${Math.max(0, Math.round(100 * o.hp / o.max))}%`), theirs: theirs.map(t => `${t.name} ${Math.max(0, Math.round(100 * t.hp / t.max))}%`) };
+    const hpLeft = team.map((m, i) => (hpNow ? hpNow[i] : startHp(m, i)));
+    for (const o of ours) hpLeft[o.idx] = Math.max(0, o.hp);
+    return { p, won: j >= theirs.length, margin, hpLeft, ours: ours.map(o => `${o.name} ${Math.max(0, Math.round(100 * o.hp / o.max))}%`), theirs: theirs.map(t => `${t.name} ${Math.max(0, Math.round(100 * t.hp / t.max))}%`) };
   }
 
   // Is there an unvisited Pokemon Center reachable from this node (before the gym)?
@@ -2156,7 +2186,20 @@
           let changed = false;
           const eFoes = foe.team.map(f => ({ ...f, moveTier: 2 }));
           try { changed = arrangeItemsFor(eFoes, `${foe.name} (${foe.type})`); } catch (e) { console.warn("[Pokelike Bot] item swap error", e); }
-          try { changed = arrangeFor(eFoes, `${foe.name} (${foe.type})`) || changed; } catch (e) { console.warn("[Pokelike Bot] order error", e); }
+          try {
+            const idx = state.eliteIndex || 0;
+            const fights = eliteList().slice(idx).map(g => g.team.map(f => ({ ...f, moveTier: 2 })));
+            const g = gauntletOrder(fights);
+            const cur = (state.team || []).map((m, i) => i);
+            if (g && !g.order.every((i, k) => i === cur[k])) {
+              const names = g.order.map(i => state.team[i].name);
+              if (applyOrder(g.order)) {
+                changed = true;
+                console.log(`[Pokelike Bot] elite order for ${foe.name}: ${names.join(" > ")} (sim wins ${g.wins}/${fights.length} in a row, this fight: ${g.first ? g.first.ours.join(", ") : "?"})`);
+              }
+            } else if (!g) changed = arrangeFor(eFoes, `${foe.name} (${foe.type})`) || changed;
+            else console.log(`[Pokelike Bot] elite order for ${foe.name}: keeping (sim wins ${g.wins}/${fights.length} in a row)`);
+          } catch (e) { console.warn("[Pokelike Bot] order error", e); }
           if (changed) { lastActionAt = Date.now(); note = `elite prep: lead ${state.team[0]?.name}`; return; }
           console.log(`[Pokelike Bot] order for ${foe.name} (${foe.type}): keeping ${(state.team || []).map(m => m.name).join(" > ")}`);
         }
