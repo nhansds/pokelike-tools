@@ -162,6 +162,7 @@
         if (mv && withM && Number(mv.power) > 0) metronomeOff = 1.2 * Number(withM.power || 0) / Number(mv.power);
       } catch (_) {}
       return {
+        carry: (() => { try { return carryScore({ id: m.speciesId, name: m.name, baseStats: statsOf(m.speciesId) }); } catch (_) { return 0; } })(),
         metronomeOff, idx, lead: idx === leadIdx, name: m.nickname || m.name, level: m.level || 5, types: m.types || [],
         moveType: mv?.type || (m.types || [])[0], special: !!mv?.isSpecial, dual: (m.types || []).length > 1,
         canEvolve, canTm: m.currentHp > 0 && tierOf(m) < 2, heldId: m.heldItem?.id || null,

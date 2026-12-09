@@ -249,8 +249,13 @@
     metronome: h => ({ off: h.metronomeOff != null ? h.metronomeOff : h.dual ? 1.05 : 1.2 }), // dual types may switch to a weaker move
     scope_lens: () => ({ off: 1.15 }), wide_lens: () => ({ off: 1.2 }), expert_belt: () => ({ off: 1.3 }), lagging_tail: () => ({ off: 1.3, def: 0.6 }), // +100% damage, but every foe now always hits first (often an extra hit each)
     quick_claw: () => ({ off: 1.1 }), choice_scarf: () => ({ off: 1.1 }), kings_rock: () => ({ off: 1.15 }), loaded_dice: () => ({ off: 1.08 }),
-    rocky_helmet: () => ({ def: 1.12 }), light_ball: () => ({ def: 1.15 }), shell_bell: () => ({ def: 1.08 }), leftovers: () => ({ def: 1.2 }),
-    assault_vest: () => ({ def: 1.2 }), red_card: () => ({ def: 1.15 }),
+    rocky_helmet: () => ({ def: 1.12 }), leftovers: () => ({ def: 1.2 }), assault_vest: () => ({ def: 1.2 }),
+    // Once per battle (the first foe that hits the holder): small next to an item that works on every hit.
+    light_ball: () => ({ def: 1.08 }), red_card: () => ({ def: 1.06 }),
+    // Shell Bell heals on every hit it lands, so it grows with damage output: a fast, hard-hitting carry that
+    // sweeps 2-3 foes heals a big share of its HP each battle (and HP carries over to the next node).
+    // A weak or slow Pokemon gets little from it.
+    shell_bell: h => ({ def: Math.max(1.03, Math.min(1.4, 1 + 0.12 * (1 + (Number(h.carry) || 0)))) }),
     // Eviolite blocks evolution: good on a Pokemon that can't evolve anyway... which it then doesn't affect. Net: only short-term.
     eviolite: h => (h.canEvolve ? { def: 1.45, levels: -3 } : {}),
     lucky_egg: () => ({ levels: 1.8 }),
