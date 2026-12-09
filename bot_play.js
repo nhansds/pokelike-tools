@@ -193,6 +193,8 @@
         case "item": return 40;
         case "catch": return 30;
         case "question": return 20;
+        // Move Tutor = a guaranteed move upgrade (TM), so it beats a wild battle while a Pokemon can still improve.
+        case "move_tutor": return hurt ? 10 : tmWouldHelp() ? (lowestTier() < 1 ? 64 : 58) : 12;
         case "boss": return 70;
         default: return 5;
       }
