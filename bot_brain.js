@@ -445,10 +445,11 @@
     return {
       perLevel: brain.w[1] * Math.log((L + 1) / L),
       perTier: brain.w[2] * Math.log(tierMult()),
-      perMember: -brain.w[5] * Math.log((n + 1) / n),
+      // A new member counts for more when the team has no answer to the next gym (low healed chance) and is small.
+      perMember: -brain.w[5] * Math.log((n + 1) / n) * (1 + 2 * (1 - (ctx.pBossHealed != null ? ctx.pBossHealed : 0.5)) * (n <= 3 ? 1 : 0.5)),
       perHp: brain.w[4],
       death: DEATH,
-      carry: DEATH * 0.15, // what a level is worth for the gyms after this one, even when this gym is safe
+      carry: DEATH * 0.08, // what levels, move tiers and members are worth for the gyms after this one (capped in the planner)
       expected: key => expected(key),
       nodeKey
     };

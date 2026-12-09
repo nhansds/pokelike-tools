@@ -335,7 +335,8 @@
     try { sim = simulateGym(bossFoes, false); simHealed = simulateGym(bossFoes, true); } catch (e) { console.warn("[Pokelike Bot] gym simulation failed", e); }
     return {
       avgLevel: alive.length ? alive.reduce((s, m) => s + m.level, 0) / alive.length : 5,
-      hpMean: team.length ? team.reduce((s, m) => s + (m.maxHp ? Math.max(0, m.currentHp) / m.maxHp : 1), 0) / team.length : 1,
+      // Weighted by level squared: the strong Pokemon carry the fights, so their HP is what matters.
+      hpMean: team.length ? team.reduce((s, m) => s + (m.level || 1) ** 2 * (m.maxHp ? Math.max(0, m.currentHp) / m.maxHp : 1), 0) / team.reduce((s, m) => s + (m.level || 1) ** 2, 0) : 1,
       canTm: tmWouldHelp(),
       teamSize: team.length,
       teamRoom: (state.maxTeamSize || 6) - team.length,
@@ -380,6 +381,12 @@
         return gym.team.map(f => ({ types: f.types, level: Math.max(1, Math.round((f.level || top) * scale)), baseStats: f.baseStats, speciesId: f.speciesId, name: f.name, moveTier: gym.moveTier }));
       }
       return lvl ? Array.from({ length: b ? b.foesFor("boss") : 2 }, () => ({ types: [], level: lvl })) : null;
+    }
+    if (n.type === "legendary") {
+      // A legendary fight (e.g. Mewtwo): one Pokemon with ~600 base stats, a few levels above the map's
+      // wild Pokemon. Losing it ends the run like any other fight. Its species is unknown, so no types.
+      const lvl = enemyLevelFor(n) || Math.round(((state.team || []).reduce((s, m) => s + (m.level || 5), 0) / Math.max(1, (state.team || []).length)) * 0.7);
+      return [{ types: [], level: lvl + 3, baseStats: { hp: 100, atk: 110, def: 95, speed: 105, special: 120, spdef: 95 }, name: "legendary" }];
     }
     if (n.type === "trainer" || n.type === "battle") {
       const lvl = enemyLevelFor(n);
@@ -716,6 +723,7 @@
 
   // Careful win chance for a fight node with the team as it is now: the learned model, capped by the fight
   // simulation when the foes' stats are known. A "?" is planned as a possible trainer.
+  const LEGENDARY_CAP = 0.75; // most we trust a win against a legendary
   function nodeFightEstimate(n, b) {
     let foes = null, fightX = null, pCap = null;
     try { foes = nodeFoes(n.type === "question" ? { ...n, type: "trainer" } : n, b); } catch (_) {}
@@ -749,6 +757,9 @@
       if (!(n.id in fightCache)) {
         const { fightX, pCap } = nodeFightEstimate(n, b);
         let p = Math.min(fightX ? b.predictWin(fightX) : 0.95, pCap != null ? pCap : 1);
+        // Legendaries hit far harder than their stats suggest (a Lv47 Mewtwo wiped a Lv48-72 team), and the
+        // species is unknown in advance: never count on better than 3 in 4.
+        if (n.type === "legendary") p = Math.min(p, LEGENDARY_CAP);
         fightCache[n.id] = p;
       }
       return fightCache[n.id];
@@ -764,12 +775,15 @@
       if (n.type === "boss") {
         paths++;
         const pBoss = sig(bossZ(acc.h) + P.perLevel * acc.lv + P.perTier * acc.tiers + P.perMember * acc.members);
-        return { u: acc.surv * (P.death * pBoss + P.carry * P.perLevel * acc.lv) + acc.bias, pBoss, surv: acc.surv, lv: acc.lv, h: acc.h, path: acc.path.concat(n.type) };
+        // Arriving hurt makes the gym less sure than the averaged model says (bosses hit hard): cap it.
+        const pB = Math.min(pBoss, 1 - 0.2 * (1 - acc.h));
+        const later = Math.min(2.5, P.perLevel * acc.lv + P.perTier * acc.tiers + P.perMember * acc.members);
+        return { u: acc.surv * (P.death * pB + P.carry * later) + acc.bias, pBoss: pB, surv: acc.surv, lv: acc.lv, h: acc.h, path: acc.path.concat(n.type) };
       }
       const a = { ...acc, path: acc.path.concat(n.type) };
       const key = P.nodeKey(n.type, ctx.canTm);
       const e = P.expected(key);
-      if (n.type === "battle" || n.type === "trainer" || n.type === "question") {
+      if (n.type === "battle" || n.type === "trainer" || n.type === "question" || n.type === "legendary") {
         let z = logit(fightP(n)) + P.perLevel * acc.lv + P.perHp * (acc.h - hpNow);
         // Fainted members are no backup until healed.
         let p = sig(z);
@@ -886,12 +900,13 @@
     const rows = nodes.map(n => {
       let fightX = null;
       let pCap = null;
-      if (n.type === "trainer" || n.type === "battle" || n.type === "question") {
+      if (n.type === "trainer" || n.type === "battle" || n.type === "question" || n.type === "legendary") {
         let foes = null;
         try { foes = nodeFoes(n.type === "question" ? { ...n, type: "trainer" } : n, b); } catch (_) {}
         fightX = foesFight(foes, false);
         // Only simulate when we know the foes' real stats (gyms); guessed stats made easy fights look like coin flips.
         try { if (foes && foes[0] && foes[0].baseStats) { const sim = simulateGym(foes, false); if (sim) pCap = sim.p; } } catch (_) {}
+        if (n.type === "legendary") pCap = Math.min(pCap != null ? pCap : 1, LEGENDARY_CAP);
       }
       const ev = b.evaluate({ type: n.type, fightX, pCap }, ctx);
       // Look ahead: levels the best path after this node can still give (discounted: not certain, and risky).
