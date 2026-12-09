@@ -11,7 +11,7 @@
     cautionBelow: 0.9,
     favoredAbove: 1.6,
     targetKey: "pokelikeBotTargetBadges",
-    defaultTargetBadges: 8
+    defaultTargetBadges: Infinity // no badge limit: play through the Elite Four and the Champion
   };
 
   const LEARN_KEY = "pokelikeBotLearning"; // set to "0" to use the fixed rules instead of learned decisions
@@ -1204,7 +1204,7 @@
         else note = `${screen}: looking`;
       }
       const learned = window.__pokelikeBrain ? window.__pokelikeBrain.raw() : null;
-      badge(`Bot on (v${VERSION}) - badges ${badges}/${targetBadges()}, defeats ${defeats}\n${note}\nHP ${(hpRatio() * 100) | 0}%` +
+      badge(`Bot on (v${VERSION}) - badges ${badges}${Number.isFinite(targetBadges()) ? "/" + targetBadges() : " (to the Champion)"}, defeats ${defeats}\n${note}\nHP ${(hpRatio() * 100) | 0}%` +
         (learned ? `\n${brain() ? "learning" : "fixed rules"}: ${learned.fights} fights, ${learned.runs.n} runs` : ""));
     }
 

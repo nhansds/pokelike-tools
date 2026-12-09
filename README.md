@@ -84,7 +84,7 @@ and prefer safety once it looks easy. The console logs every route choice with i
 Console helpers on pokelike.xyz: `__pokelikeBot.brain()` (what it learned), `__pokelikeBot.resetBrain()`,
 `__pokelikeBot.fights()`. The popup's **Copy fight log + learning** button copies both as JSON.
 
-Settings (`localStorage` keys): `pokelikeBotStarter` (starter name), `pokelikeBotTargetBadges` (default 8; set e.g. `"1"` to stop after the first badge),
+Settings (`localStorage` keys): `pokelikeBotStarter` (starter name), `pokelikeBotTargetBadges`: stop after this many badges (default: no limit, the bot plays through the Elite Four and the Champion)
 `pokelikeBotLearning` = `"0"` for fixed rules, `pokelikeBotAutoRestart` = `"0"` to start runs yourself,
 `pokelikeBotAutoCatch` = `"0"` to choose catches yourself, `pokelikeBotAutoItems` = `"0"` to choose and use items yourself.
 
