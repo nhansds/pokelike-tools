@@ -29,6 +29,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       if (tab?.id) await applyStateToTab(tab.id, tab.url, next);
       return sendResponse(next);
     }
+    if (message.type === "EXPORT_FIGHTS") {
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (!tab?.id || !isPokelikeUrl(tab.url)) return sendResponse({ error: "Open pokelike.xyz" });
+      const [res] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: () => localStorage.getItem("pokelikeBotFights") || "[]" });
+      return sendResponse({ ok: true, data: res?.result || "[]" });
+    }
     if (message.type === "RESET_SHINY_COUNTER" || message.type === "DEBUG_SHINY") {
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
       if (!tab?.id || !isPokelikeUrl(tab.url)) return sendResponse({ error: "Open pokelike.xyz" });

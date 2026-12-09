@@ -179,20 +179,43 @@
     return ranked[0].n;
   }
 
-  // Read-only fight logger: records the enemy team the game passes to runBattleScreen, then calls the original unchanged.
+  // Fight logger: records each fight's enemy team and outcome, persisted to localStorage (capped).
+  // It only reads what the game passes in and calls the original function with the original arguments.
+  const FIGHTS_KEY = "pokelikeBotFights";
+  const FIGHTS_CAP = 500;
+  function loadFights() {
+    try { const v = JSON.parse(localStorage.getItem(FIGHTS_KEY) || "[]"); return Array.isArray(v) ? v : []; } catch (_) { return []; }
+  }
+  function saveFights() {
+    try {
+      const all = window.__pokelikeBotFights;
+      if (all.length > FIGHTS_CAP) all.splice(0, all.length - FIGHTS_CAP);
+      localStorage.setItem(FIGHTS_KEY, JSON.stringify(all));
+    } catch (e) { console.warn("[Pokelike Bot] could not save fights", e); }
+  }
   function installFightLogger() {
     if (typeof window.runBattleScreen !== "function" || window.__pokelikeBotOrigRunBattleScreen) return;
     const orig = window.runBattleScreen;
     window.__pokelikeBotOrigRunBattleScreen = orig;
-    window.__pokelikeBotFights = window.__pokelikeBotFights || [];
+    window.__pokelikeBotFights = loadFights();
     window.runBattleScreen = function (enemyTeam, ...rest) {
       try {
-        const row = m => `${m.name} Lv${m.level} [${(m.types || []).join("/")}] ${m.maxHp}hp`;
-        const mine = (state.team || []).map(row);
-        const enemy = (enemyTeam || []).map(row);
-        const entry = { t: new Date().toISOString(), map: state.currentMap, node: state.currentNode?.type, label: typeof rest[3] === "string" ? rest[3] : "", enemy, mine };
+        const row = m => ({ name: m.name, level: m.level, types: m.types || [], hp: m.maxHp, move: (() => { try { const mv = getMoveForPokemon(m); return mv ? { name: mv.name, type: mv.type, power: mv.power } : null; } catch (_) { return null; } })() });
+        const entry = {
+          t: new Date().toISOString(), map: state.currentMap, node: state.currentNode?.type,
+          label: typeof rest[3] === "string" ? rest[3] : "", boss: !!rest[0],
+          enemy: (enemyTeam || []).map(row), mine: (state.team || []).map(row), result: "pending"
+        };
         window.__pokelikeBotFights.push(entry);
-        console.log(`[Pokelike Bot] FIGHT (${entry.node}${entry.label ? " - " + entry.label : ""})\n  enemy: ${enemy.join(" | ")}\n  mine:  ${mine.join(" | ")}`);
+        saveFights();
+        const fmt = r => `${r.name} Lv${r.level} [${r.types.join("/")}] ${r.hp}hp`;
+        console.log(`[Pokelike Bot] FIGHT (${entry.node}${entry.label ? " - " + entry.label : ""})\n  enemy: ${entry.enemy.map(fmt).join(" | ")}\n  mine:  ${entry.mine.map(fmt).join(" | ")}`);
+        const done = (cb, result) => typeof cb === "function" ? function (...a) {
+          try { entry.result = result; entry.mineAfter = (state.team || []).map(m => `${m.name} ${m.currentHp}/${m.maxHp}`); saveFights(); console.log(`[Pokelike Bot] fight result: ${result}`); } catch (_) {}
+          return cb.apply(this, a);
+        } : cb;
+        rest[1] = done(rest[1], "win");
+        rest[2] = done(rest[2], "loss");
       } catch (e) { console.warn("[Pokelike Bot] fight log failed", e); }
       return orig.call(this, enemyTeam, ...rest);
     };
@@ -334,7 +357,8 @@
     return {
       start() { if (running) return; running = true; installFightLogger(); lastChangeAt = Date.now(); console.log(`[Pokelike Bot] v${VERSION} started`); timer = setTimeout(tick, 200); },
       stop(reason = "disabled") { running = false; removeFightLogger(); clearTimeout(timer); document.getElementById("pokelike-bot-badge")?.remove(); console.log(`[Pokelike Bot] ${reason}`); },
-      fights() { return window.__pokelikeBotFights || []; },
+      fights() { return window.__pokelikeBotFights || loadFights(); },
+      clearFights() { window.__pokelikeBotFights = []; localStorage.removeItem(FIGHTS_KEY); },
       status() { return { running, screen: screenId(), note, badges: state?.badges, target: targetBadges() }; }
     };
   }
