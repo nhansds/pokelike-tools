@@ -1531,6 +1531,30 @@
     // - usable items (TM, Rare Candy, Moon Stone, Sacred Ash): use it on the Pokemon that gains most;
     // - held items ("give this item to..."): equip it on the Pokemon that gains most, or keep it in the bag.
     // Works on any screen. Returns null when no such pop-up is open.
+    // The tutor's upgrade stays for the whole run, so the choice is not only about the next gym:
+    // weight = half the next gym (lead role x matchup), half the next 3 gyms after it (matchup), times how good
+    // a carry the Pokemon is (fast + hard-hitting final form, as for catches).
+    function tutorWeights(usable) {
+      const team = (state.team || []).filter(Boolean);
+      const gyms = gymList().concat(eliteList());
+      const start = Math.min(Math.max(state.currentMap || 0, 0) + (atElite() ? state.eliteIndex || 0 : 0), Math.max(gyms.length - 1, 0));
+      const later = gyms.slice(start + 1, start + 4).map(g => (g.team && g.team.length ? g.team : [{ types: [g.type], level: (team[0]?.level || 20) + 5 }]));
+      const laterW = team.map(() => 0);
+      later.forEach((foes, k) => {
+        const cur = team.map(m => strengthVs(m, foes));
+        const best = Math.max(...cur, 0.05);
+        cur.forEach((v, i) => { laterW[i] += (1 / (1 + k)) * Math.max(v, 0.05) / best; });
+      });
+      const wSum = later.reduce((a, _, k) => a + 1 / (1 + k), 0) || 1;
+      return usable.map(h => {
+        const m = team[h.idx];
+        const wNext = h.weight != null ? h.weight : h.lead ? 1 : 0.4;
+        const wLater = later.length ? laterW[h.idx] / wSum : wNext;
+        const carry = m ? carryScore({ id: m.speciesId, name: m.name, baseStats: statsOf(m.speciesId) }) : 0;
+        const carryF = Math.max(0.4, Math.min(1.9, 1 + 0.35 * carry));
+        return { ...h, wNext, wLater, carry, weight: (0.5 * wNext + 0.5 * wLater) * carryF };
+      });
+    }
     // Move Tutor pop-up: one "-> NEW MOVE" button per Pokemon that can still upgrade (data-tutor = team slot),
     // "Already mastered!" for the rest, and #btn-skip-tutor. Teach the Pokemon that gains most.
     function handleMoveTutor() {
@@ -1541,7 +1565,7 @@
       if (!b) return "Move Tutor: waiting for you";
       const rows = holderRows();
       const offered = new Set(btns.map(x => Number(x.dataset.tutor)));
-      const usable = rows.filter(h => offered.has(h.idx)).map(h => ({ ...h, canTm: true }));
+      const usable = tutorWeights(rows.filter(h => offered.has(h.idx)).map(h => ({ ...h, canTm: true })));
       const r = usable.length ? b.scoreItem("tm_normal", usable, itemContext()) : { score: 0, holder: null };
       lastActionAt = Date.now();
       if (r.holder == null || r.score <= 0) {
@@ -1552,7 +1576,7 @@
       clickEl(btn);
       const h = rows[r.holder];
       const gymT = nextGym()?.type;
-      console.log(`[Pokelike Bot] Move Tutor (next gym: ${gymT || "?"}) -> ` + usable.map(u => `${u.name} ${(b.scoreItem("tm_normal", [u], itemContext()).score).toFixed(1)}`).join(" | ") + ` => ${h.name} ${norm(btn.innerText)}`);
+      console.log(`[Pokelike Bot] Move Tutor (next gym: ${gymT || "?"}) -> ` + usable.map(u => `${u.name} ${(b.scoreItem("tm_normal", [u], itemContext()).score).toFixed(1)} (next gym ${u.wNext.toFixed(2)}, later gyms ${u.wLater.toFixed(2)}, carry ${u.carry.toFixed(2)})`).join(" | ") + ` => ${h.name} ${norm(btn.innerText)}`);
       return `Move Tutor: taught ${h.name} ${norm(btn.innerText).replace(/^→\s*/, "")}`;
     }
 
