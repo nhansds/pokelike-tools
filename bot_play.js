@@ -11,7 +11,7 @@
     cautionBelow: 0.9,
     favoredAbove: 1.6,
     targetKey: "pokelikeBotTargetBadges",
-    defaultTargetBadges: 1
+    defaultTargetBadges: 8
   };
 
   const LEARN_KEY = "pokelikeBotLearning"; // set to "0" to use the fixed rules instead of learned decisions
@@ -638,11 +638,12 @@
       if (key !== lastKey) { lastKey = key; lastChangeAt = Date.now(); }
       const idleFor = Date.now() - lastChangeAt;
 
+      // Learning credit: a run counts as a "badge run" once it earns its first badge (then keeps playing).
+      if (hasState && badges >= 1 && localStorage.getItem("pokelikeBotBadgeRun") !== String(state.runSeed)) {
+        localStorage.setItem("pokelikeBotBadgeRun", String(state.runSeed));
+        window.__pokelikeBrain?.recordRun("badge");
+      }
       if (hasState && badges >= targetBadges() && screen !== "title-screen" && screen !== "trainer-screen") {
-        if (localStorage.getItem("pokelikeBotBadgeRun") !== String(state.runSeed)) {
-          localStorage.setItem("pokelikeBotBadgeRun", String(state.runSeed));
-          window.__pokelikeBrain?.recordRun("badge");
-        }
         return halt(`reached ${badges} badge(s)`, "good");
       }
 
@@ -713,7 +714,10 @@
         else note = "wonder trade: looking for skip";
       } else if (screen === "badge-screen") {
         const btn = document.getElementById("btn-next-map");
-        if (btn && visible(btn)) { lastActionAt = Date.now(); clickEl(btn); note = "next map"; }
+        const next = btn && visible(btn) ? btn : findButtonAnywhere(/next\s*map|continue/i);
+        if (next) { lastActionAt = Date.now(); clickEl(next); note = `badge ${badges} - next map`; }
+        else if (idleFor > 4000) return learn(screen);
+        else note = "badge screen: looking for Next Map";
       } else {
         const did = act(screen);
         if (did) { lastActionAt = Date.now(); note = `${screen}: ${did}`; }

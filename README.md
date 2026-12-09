@@ -55,7 +55,7 @@ A small Chrome extension for [pokelike.xyz](https://pokelike.xyz/) that adds a f
 ## Play bot (experimental)
 
 Tick **Play bot** in the popup. It picks the starter (Bulbasaur by default), walks the map, takes the
-move-tier TM when it helps, declines Wonder Trades, clicks **Play Again** after a defeat, and stops at the badge target.
+move-tier TM when it helps, declines Wonder Trades, clicks **Play Again** after a defeat, clicks **Next Map** after each badge, and stops at the badge target (all 8 by default).
 It also **chooses catches**: it scores each wild Pokémon on final-evolution stats, type coverage and
 resistances against all remaining gyms of the region (nearer gyms count more), and new types for the team,
 then catches the best one (free while the team has fewer than 6). With a full team it flees.
@@ -78,7 +78,7 @@ and prefer safety once it looks easy. The console logs every route choice with i
 Console helpers on pokelike.xyz: `__pokelikeBot.brain()` (what it learned), `__pokelikeBot.resetBrain()`,
 `__pokelikeBot.fights()`. The popup's **Copy fight log + learning** button copies both as JSON.
 
-Settings (`localStorage` keys): `pokelikeBotStarter` (starter name), `pokelikeBotTargetBadges` (default 1),
+Settings (`localStorage` keys): `pokelikeBotStarter` (starter name), `pokelikeBotTargetBadges` (default 8; set e.g. `"1"` to stop after the first badge),
 `pokelikeBotLearning` = `"0"` for fixed rules, `pokelikeBotAutoRestart` = `"0"` to start runs yourself,
 `pokelikeBotAutoCatch` = `"0"` to choose catches yourself, `pokelikeBotAutoItems` = `"0"` to choose and use items yourself.
 
