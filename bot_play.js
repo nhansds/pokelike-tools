@@ -726,7 +726,10 @@
       } else if (screen === "battle-screen") {
         // Battles play themselves; but if the battle has been still for a while, a button may be waiting
         // (continue after the result, a level-up / evolution note...). Never press run / flee / forfeit.
-        const btn = idleFor > 5000 && findButtonAnywhere(/^\s*(continue|next|ok|okay|done|close|got it|confirm|fight|start|go)\b/i);
+        // After a loss (whole team fainted) the result waits for a click: react quickly then.
+        const teamDown = hasState && (state.team || []).length > 0 && (state.team || []).every(m => !m || m.currentHp <= 0);
+        const btn = idleFor > (teamDown ? 1500 : 5000) && (findButtonAnywhere(PLAY_AGAIN_RE)
+          || findButtonAnywhere(/^\s*(continue|next|ok|okay|done|close|got it|confirm|results?|game over|back|fight|start|go)\b/i));
         if (btn && !/\b(run|flee|forfeit|give up|surrender|quit)\b/i.test(norm(btn.innerText))) {
           lastActionAt = Date.now(); clickEl(btn);
           note = `battle: clicked "${norm(btn.innerText).slice(0, 20)}"`;
