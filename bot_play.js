@@ -63,6 +63,12 @@
     return hits.filter(el => !hits.some(o => o !== el && o.contains(el)));
   }
 
+  // Continue button anywhere on the page (pop-ups and overlays live outside the screen containers).
+  function findContinueAnywhere() {
+    const btns = clickablesIn(document.body).filter(el => /^\s*continue\b/i.test(norm(el.innerText)) || /continue/i.test(el.id));
+    return btns.sort((a, b) => Number(getComputedStyle(b).zIndex || 0) - Number(getComputedStyle(a).zIndex || 0))[0] || null;
+  }
+
   function describe(el) {
     return { tag: el.tagName, id: el.id, cls: String(el.className).slice(0, 60), text: norm(el.innerText).slice(0, 60) };
   }
@@ -132,8 +138,9 @@
     function learn(screen) {
       const root = document.getElementById(screen);
       const items = clickablesIn(root).map(describe);
+      const overlays = clickablesIn(document.body).filter(el => !el.closest("[id$='-screen']")).map(describe);
       console.group(`[Pokelike Bot] UNKNOWN SCREEN "${screen}" - please send this to Claude`);
-      console.log(JSON.stringify({ screen, text: norm(root?.innerText).slice(0, 600), clickables: items }, null, 1));
+      console.log(JSON.stringify({ screen, text: norm(root?.innerText).slice(0, 600), clickables: items, overlays, pageText: norm(document.body.innerText).slice(0, 600) }, null, 1));
       console.groupEnd();
       halt(`don't know screen "${screen}" yet (see console)`, "warn");
     }
@@ -185,7 +192,7 @@
       } else if (screen === "gameover-screen") {
         // Run ended: press Continue, then wait on the title/starter screens for the next run.
         const items = clickablesIn(document.getElementById(screen));
-        const cont = items.find(el => /continue/i.test(norm(el.innerText)) || /continue/i.test(el.id)) || items.find(el => NEXT_BTN_RE.test(norm(el.innerText)));
+        const cont = findContinueAnywhere() || items.find(el => /continue/i.test(norm(el.innerText)) || /continue/i.test(el.id)) || items.find(el => NEXT_BTN_RE.test(norm(el.innerText)));
         if (cont) { lastActionAt = Date.now(); clickEl(cont); note = "run ended: continue"; }
         else if (idleFor > 3000) return learn(screen);
         else note = "run ended: looking for continue";
