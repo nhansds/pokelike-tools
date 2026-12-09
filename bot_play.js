@@ -974,9 +974,9 @@
       a.lv += Math.max(0, e.dLevel);
       a.h = Math.max(0.05, Math.min(1, acc.h + (e.dHp || 0)));
       if (n.type === "pokecenter") { a.h = 1; a.healed = true; }
-      // Silver heals after a win, but a run where it did not bring a fainted Typhlosion back went into Morty with
-      // two fainted members: count it as healing the living only (fainted ones still need a Pokemon Center).
-      if (n.type === "silver") a.h = Math.max(a.h, 0.9);
+      // Silver sets every member's HP to full after a win (the game's doSilverNode: currentHp = maxHp for the
+      // whole team, fainted ones included), so past Silver the team is as good as after a Pokemon Center.
+      if (n.type === "silver") { a.h = 1; a.healed = true; }
       if (ctx.canTm) a.tiers += (e.dTier || 0) * 2 / (alive + 1);
       // A held item is worth about half a move tier for its holder (more if someone holds nothing yet).
       if (n.type === "item") a.tiers += (freeHolders > a.items ? 0.5 : 0.15) * 2 / (alive + 1), a.items++;
