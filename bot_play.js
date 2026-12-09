@@ -903,7 +903,7 @@
       // under 3 + badges members, more the further under it is.
       { const size = (ctx.teamSize || 1) + acc.members, want = Math.min(6, 3 + (state.badges || 0));
         if (n.type === "catch" && ctx.teamRoom > 0 && size < want) a.bias += Math.min(0.3, 0.1 * (want - size)) * P.death; }
-      a.bias += n.type === "trade" ? -0.5 : 0; // the Wonder Trade is declined, so the node is a free step
+      a.bias += n.type === "trade" ? -0.2 : 0; // Wonder Trade: free to look, taken only for a clear upgrade
       // A beaten legendary joins the team: a new member far stronger than a normal catch (worth about
       // two move tiers on top). Only counted on paths where we win the fight (surv already holds the risk).
       if (n.type === "legendary") { a.members += 1; a.tiers += 2 * 2 / (alive + 1); }
@@ -1187,6 +1187,73 @@
     }
     return 0.35 * carryOf(now) + 0.65 * finCarry;
   }
+
+  // ---- Wonder Trade ----
+  // The game: pick a team member, then see 3 mystery offers at that member's level + 3 (one type shown each,
+  // never the species). The offer keeps the traded member's held item and move tier, and can decline for free.
+  // The bot plays it fair: it only uses what the screen shows (the type), and values an offer of type T as
+  // the average over every species that could be behind it, scored like a catch.
+  function tradePool() {
+    let maxId = 0;
+    try { maxId = Number(getCatchGenRange()?.maxGenId) || 0; } catch (_) {}
+    if (!maxId) maxId = state.gen2Mode ? 251 : 151;
+    const out = [];
+    for (let id = 1; id <= maxId; id++) {
+      let root = id;
+      try { if (typeof getEvoLineRoot === "function") root = getEvoLineRoot(id); } catch (_) {}
+      if (root !== id) continue; // offers are rolled from catchable base forms
+      let e = null;
+      try { e = typeof getStaticPokedexEntry === "function" ? getStaticPokedexEntry(id) : null; } catch (_) {}
+      if (!e) e = window.__POKEDEX__?.[id];
+      if (!e || !e.baseStats || !(e.types || []).length) continue;
+      const bst = Object.values(e.baseStats).reduce((a, v) => a + (Number(v) || 0), 0);
+      if (bst >= 570) continue; // legendaries are not in the trade pool
+      out.push({ id, name: e.name, types: e.types });
+    }
+    return out;
+  }
+  function tradeTeamRows() {
+    return (state.team || []).filter(Boolean).map(m => ({ name: m.name, types: m.types || [], level: m.level, bst: finalBst(m.speciesId), speciesId: m.speciesId }));
+  }
+  function gymsAndNext() {
+    const gyms = gymList().concat(eliteList());
+    const next = Math.min(Math.max(state.currentMap || 0, 0) + (atElite() ? state.eliteIndex || 0 : 0), Math.max(gyms.length - 1, 0));
+    return { gyms, next };
+  }
+  // What a team member is worth to the team (the catch score it would get if the rest of the team caught it).
+  function keepValue(i) {
+    const b = window.__pokelikeBrain, team = tradeTeamRows(), m = team[i];
+    if (!b || !m) return 0;
+    const { gyms, next } = gymsAndNext();
+    const rest = team.filter((_, k) => k !== i);
+    const dex = { id: m.speciesId, name: m.name, baseStats: statsOf(m.speciesId) };
+    return b.scoreCatch({ ...m, carry: carryScore(dex) }, rest.length ? rest : [{ types: [] }], gyms, next, typeMult).score;
+  }
+  // Expected worth of a mystery offer replacing member i (type null = any offer).
+  function offerValue(i, type) {
+    const b = window.__pokelikeBrain, team = tradeTeamRows(), m = team[i];
+    if (!b || !m) return { v: -9, n: 0 };
+    const { gyms, next } = gymsAndNext();
+    const rest = team.filter((_, k) => k !== i);
+    const onTeam = new Set(rest.map(r => { try { return getEvoLineRoot(r.speciesId); } catch (_) { return r.speciesId; } }));
+    try { onTeam.add(getEvoLineRoot(m.speciesId)); } catch (_) { onTeam.add(m.speciesId); }
+    const lvl = (m.level || 5) + 3;
+    const vals = [];
+    for (const p of tradePool()) {
+      if (onTeam.has(p.id)) continue;
+      if (type && !p.types.includes(type)) continue;
+      let fid = p.id;
+      try { if (typeof resolveEvoForLevel === "function") { const f = resolveEvoForLevel(p.id, lvl); if (typeof f === "number") fid = f; } } catch (_) {}
+      const bs = statsOf(fid), e = window.__POKEDEX__?.[fid];
+      const types = (e && e.types) || p.types;
+      const card = { name: p.name, types, bst: finalBst(p.id), carry: carryScore({ id: fid, name: e?.name || p.name, baseStats: bs }) };
+      vals.push(b.scoreCatch(card, rest.length ? rest : [{ types: [] }], gyms, next, typeMult).score);
+    }
+    if (!vals.length) return { v: -9, n: 0 };
+    return { v: vals.reduce((a, x) => a + x, 0) / vals.length, n: vals.length };
+  }
+  const TRADE_LEVEL_BONUS = 0.3; // 3 free levels for that slot (and its held item comes along)
+  const TRADE_MARGIN = 0.4;      // only trade for a clear upgrade: a random Pokemon is a gamble
   const cap = t => t.charAt(0).toUpperCase() + t.slice(1).toLowerCase();
   // The three cards on the catch screen: name, level, types (+ species data from the Pokedex).
   function catchCards() {
@@ -1269,7 +1336,7 @@
         // Move Tutor = a guaranteed move upgrade (TM), so it beats a wild battle while a Pokemon can still improve.
         case "move_tutor": return hurt ? 10 : tmWouldHelp() ? (lowestTier() < 1 ? 64 : 58) : 12;
         case "boss": return 70;
-        case "trade": return -0.5; // Wonder Trade: declined, so a free step
+        case "trade": return -0.2; // Wonder Trade: free to look, taken only for a clear upgrade
         default: return 5;
       }
     };
@@ -1541,6 +1608,59 @@
       return `${verb} ${name} on ${target.name}`;
     }
 
+    // Wonder Trade: offer the member whose swap is worth most, then take the best mystery offer, or decline.
+    let tradeClickedAt = 0;
+    function handleTradeScreen(idleFor) {
+      const skip = document.getElementById("btn-skip-trade") || findButtonAnywhere(/\b(skip|no thanks|decline|leave|cancel|don.?t trade|keep)\b/i);
+      const decline = why => {
+        if (!skip) return idleFor > 3000 ? "learn" : "wonder trade: looking for decline";
+        tradeClickedAt = Date.now(); lastActionAt = Date.now(); clickEl(skip);
+        console.log(`[Pokelike Bot] wonder trade -> decline (${why})`);
+        return `wonder trade: declined (${why})`;
+      };
+      if (Date.now() - tradeClickedAt < 2000) return "wonder trade: waiting";
+      if (localStorage.getItem(AUTO_CATCH_KEY) === "0" || !window.__pokelikeBrain) return decline("auto catch off");
+      if (state.isEndlessMode || state.challengeEndless2) return decline("not story mode");
+      const team = state.team || [];
+      const offerCards = [...document.querySelectorAll("#trade-screen .trade-mystery-card")].filter(visible);
+      const saved = state.savedTrade;
+      if (offerCards.length) {
+        // Step 2: the offers for the member we picked. Only the shown type is used.
+        // savedTrade = { nodeId, <member index>, offers }: the index is the one whole-number field.
+        let i = -1;
+        if (saved) for (const [k, v] of Object.entries(saved)) if (k !== "nodeId" && Number.isInteger(v) && v >= 0 && v < team.length) { i = v; break; }
+        if (i < 0 || !team[i]) return decline("unknown member");
+        const keep = keepValue(i);
+        const rows = offerCards.map(el => {
+          const tEl = el.querySelector(".trade-mystery-type");
+          const type = cap(norm(tEl ? tEl.innerText : "").split(/\s+/)[0] || "");
+          const level = Number((norm(el.innerText).match(/(\d+)/) || [])[1]) || 0;
+          const ov = offerValue(i, type || null);
+          return { el, type, level, v: ov.v + TRADE_LEVEL_BONUS, n: ov.n };
+        }).sort((a, b) => b.v - a.v);
+        const best = rows[0];
+        console.log(`[Pokelike Bot] wonder trade offers for ${team[i].name} (keep ${keep.toFixed(2)}) -> ` +
+          rows.map(r => `${r.type || "?"} Lv${r.level} ${r.v.toFixed(2)} (${r.n} species)`).join(" | "));
+        if (best.v - keep < TRADE_MARGIN / 2) return decline(`best offer ${best.type} ${best.v.toFixed(2)} vs keep ${keep.toFixed(2)}`);
+        tradeClickedAt = Date.now(); lastActionAt = Date.now(); clickEl(best.el);
+        return `wonder trade: ${team[i].name} -> mystery ${best.type} Lv${best.level}`;
+      }
+      // Step 1: pick the member to offer (or decline). Expected gain of a best-of-3 pick ~ mean + 0.3.
+      const list = document.getElementById("trade-team-list") || document.querySelector("#trade-screen ul");
+      const members = [...(list?.querySelectorAll("li") || [])].filter(visible);
+      if (!members.length) return idleFor > 3000 ? decline("no team list") : "wonder trade: loading";
+      const rows = team.map((m, i) => {
+        if (!m || !members[i]) return null;
+        const keep = keepValue(i), ov = offerValue(i, null);
+        return { i, name: m.name, keep, offer: ov.v + TRADE_LEVEL_BONUS + 0.3, gain: ov.v + TRADE_LEVEL_BONUS + 0.3 - keep };
+      }).filter(Boolean).sort((a, b) => b.gain - a.gain);
+      console.log(`[Pokelike Bot] wonder trade -> ` + rows.map(r => `${r.name} keep ${r.keep.toFixed(2)} vs offer ~${r.offer.toFixed(2)} (gain ${r.gain.toFixed(2)})`).join(" | "));
+      const best = rows[0];
+      if (!best || best.gain < TRADE_MARGIN) return decline(best ? `best gain ${best.gain.toFixed(2)} (${best.name})` : "no members");
+      tradeClickedAt = Date.now(); lastActionAt = Date.now(); clickEl(members[best.i]);
+      return `wonder trade: offering ${best.name}`;
+    }
+
     // Catch screen: catch the Pokemon that helps the run most. Free while the team has room (< 6);
     // with a full team it flees instead, because a catch would open the replace-a-member screen.
     let caughtAt = 0;
@@ -1791,11 +1911,8 @@
         else if (idleFor > 3000) return learn(screen);
         else note = "run ended: looking for continue";
       } else if (screen === "trade-screen") {
-        // Wonder Trade: always decline.
-        const skip = findButtonAnywhere(/\b(skip|no thanks|decline|leave|cancel|don.?t trade|keep)\b/i);
-        if (skip) { lastActionAt = Date.now(); clickEl(skip); note = "wonder trade: declined"; }
-        else if (idleFor > 3000) return learn(screen);
-        else note = "wonder trade: looking for skip";
+        note = handleTradeScreen(idleFor);
+        if (note === "learn") return learn(screen);
       } else if (screen === "elite-prep-screen") {
         // Before an Elite Four fight: put the best answer to this opponent in front, then press the fight button.
         const foe = eliteList()[state.eliteIndex || 0];
