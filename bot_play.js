@@ -87,12 +87,52 @@
     return Math.min(...team.map(m => m.currentHp / m.maxHp));
   }
 
+  // ---- Type matchup: avoid trainers whose specialty types hit our team hard ----
+  function typeMult(atk, def) {
+    try {
+      const v = TYPE_CHART?.[atk]?.[def];
+      return v === undefined ? 1 : v;
+    } catch (_) { return 1; }
+  }
+  // Best multiplier an attacker with these types can get against a (possibly dual-typed) defender.
+  function effOn(atkTypes, defTypes) {
+    if (!atkTypes?.length || !defTypes?.length) return 1;
+    return Math.max(...atkTypes.map(a => defTypes.reduce((acc, d) => acc * typeMult(a, d), 1)));
+  }
+  function trainerTypes(node) {
+    try {
+      const t = typeof trainerSpecialtyTypes === "function" ? trainerSpecialtyTypes(node) : null;
+      if (Array.isArray(t) && t.length) return t.map(String);
+    } catch (_) {}
+    return null;
+  }
+  // > 1 means the trainer is favored against our team, < 1 means we are favored.
+  function matchupRatio(types) {
+    const team = (state.team || []).filter(m => m && m.currentHp > 0 && m.types?.length);
+    if (!team.length || !types) return 1;
+    const ratios = team.map(m => effOn(types, m.types) / Math.max(effOn(m.types, types), 0.25));
+    return ratios.reduce((a, b) => a + b, 0) / ratios.length;
+  }
+  let warnedNoTypes = false;
+
   // Greedy route: heal when hurt, otherwise fights (XP) first, boss when it is the only way forward.
   function pickNode() {
     const nodes = getAccessibleNodes(state.map);
     if (!nodes.length) return null;
     const hurt = hpRatio() < OPTIONS.healBelow;
+    const matchupNote = {};
     const score = n => {
+      let adj = 0;
+      if (n.type === "trainer") {
+        const types = trainerTypes(n);
+        if (!types && !warnedNoTypes) { warnedNoTypes = true; console.log("[Pokelike Bot] could not read trainer types; matchup avoidance is off for trainers"); }
+        const r = matchupRatio(types);
+        if (types) matchupNote[n.id] = `${types.join("/")} x${r.toFixed(2)}`;
+        if (r >= 2) adj = -70; else if (r >= 1.5) adj = -40; else if (r <= 0.5) adj = 10;
+      }
+      return base(n) + adj;
+    };
+    const base = n => {
       switch (n.type) {
         case "pokecenter": return hurt ? 100 : 15;
         case "trainer": return hurt ? 10 : 60;
@@ -104,7 +144,10 @@
         default: return 5;
       }
     };
-    return nodes.map(n => ({ n, s: score(n) + Math.random() })).sort((a, b) => b.s - a.s)[0].n;
+    const ranked = nodes.map(n => ({ n, s: score(n) + Math.random() })).sort((a, b) => b.s - a.s);
+    const note = Object.entries(matchupNote).map(([id, v]) => `${id}: ${v}`).join(", ");
+    if (note) console.log(`[Pokelike Bot] trainer matchups -> ${note}; chose ${ranked[0].n.type} ${ranked[0].n.id}`);
+    return ranked[0].n;
   }
 
   // Read-only fight logger: records the enemy team the game passes to runBattleScreen, then calls the original unchanged.
