@@ -1062,17 +1062,36 @@
     if (!plan) return null;
     return Math.max(...Object.values(plan).map(r => (r.lv || 0) * (r.surv == null ? 1 : r.surv)));
   }
+  let resetConfirmUntil = 0;
+  // The game's "reset run?" pop-up (#reset-run-confirm style overlay): press its confirm button, but only
+  // right after the bot itself asked for a reroll.
+  function handleResetConfirm() {
+    if (Date.now() > resetConfirmUntil) return null;
+    const ov = [...document.querySelectorAll(".item-equip-overlay, [id*='reset' i]")].filter(visible).find(e => /reset|restart|new run/i.test(e.innerText || ""));
+    if (!ov) return null;
+    const btn = [...ov.querySelectorAll("button,[role=button]")].filter(visible).find(x => /^\s*(yes|reset|confirm|ok|restart|new run)\b/i.test(norm(x.innerText)) && !/power/i.test(x.innerText));
+    if (!btn) return null;
+    resetConfirmUntil = 0; lastActionAt = Date.now(); clickEl(btn);
+    return "first map: confirmed reset";
+  }
   function maybeRerollMap0(b) {
     if (localStorage.getItem("pokelikeBotReroll") === "0") return null; // off switch
     if (!b || !state || state.currentMap !== 0 || state.rankedMode || state.isEndlessMode) return null;
     if (rerollCheckedSeed === state.map) return null; // each new map is checked once (a reset may keep the seed)
     rerollCheckedSeed = state.map;
-    try { if (typeof slIsActive === "function" && slIsActive()) return null; } catch (_) {}
-    let empty = false;
-    try { empty = typeof isRunEmpty === "function" && isRunEmpty(); } catch (_) {}
-    const untouched = Object.values(state.map?.nodes || {}).every(n => !n.visited);
-    if (!empty || !untouched || typeof confirmResetRun !== "function") return null;
-    try { if (typeof availableResetPowers === "function" && availableResetPowers().length) return null; } catch (_) {} // would open a pop-up
+    const skip = why => { console.log(`[Pokelike Bot] first map: no reroll check (${why})`); return null; };
+    try { if (typeof slIsActive === "function" && slIsActive()) return skip("Soul Link"); } catch (_) {}
+    // The start node (layer 0) counts as visited from the beginning; only a later node means we have moved.
+    const moved = Object.values(state.map?.nodes || {}).some(n => n.visited && (n.layer || 0) > 0);
+    if (moved) return skip("already moved on this map");
+    let empty = null;
+    try { empty = typeof isRunEmpty === "function" ? !!isRunEmpty() : null; } catch (_) {}
+    if (typeof confirmResetRun !== "function") return skip("game reset function not found");
+    let powers = 0;
+    try { powers = typeof availableResetPowers === "function" ? availableResetPowers().length : 0; } catch (_) {}
+    // A run the game doesn't call empty, or reset powers, would open a confirm pop-up first; the bot then
+    // presses its confirm button (see handleResetConfirm).
+    if (powers) return skip("reset powers available (pop-up)");
     let score = null;
     try { score = map0Score(b); } catch (_) {}
     if (score == null) return null;
@@ -1087,7 +1106,7 @@
     if (!reroll) { localStorage.setItem(REROLL_KEY, "0"); return null; }
     localStorage.setItem(REROLL_KEY, String(rerolls + 1));
     lastActionAt = Date.now();
-    try { confirmResetRun(); } catch (e) { console.warn("[Pokelike Bot] reroll failed", e); return null; }
+    try { if (empty === false) resetConfirmUntil = Date.now() + 5000; confirmResetRun(); } catch (e) { console.warn("[Pokelike Bot] reroll failed", e); return null; }
     return `first map rerolled (${rerolls + 1}/${MAX_REROLLS})`;
   }
   function pickNodeLearned(b) {
@@ -2057,6 +2076,8 @@
       if (idleFor > stuckLimit) return learn(screen);
 
       if (screen === "map-screen") {
+        const confirmNote = handleResetConfirm();
+        if (confirmNote) { note = confirmNote; return badge(`Bot on (v${VERSION}) - ${note}`); }
         // A pop-up (item, Move Tutor...) is open over the map: never click map nodes behind it.
         if ([...document.querySelectorAll("#item-equip-modal, .item-equip-overlay, .equip-item-name")].some(visible)) {
           note = "pop-up open"; return badge(`Bot on (v${VERSION}) - ${note}`);
