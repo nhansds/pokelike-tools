@@ -804,6 +804,16 @@
   // When the game offers Eevee's evolutions, pick the one that helps most against the gyms still ahead,
   // scored like a catch (coverage, defense, type learning) against the rest of the team.
   const EEVEELUTIONS = { vaporeon: ["Water"], jolteon: ["Electric"], flareon: ["Fire"], espeon: ["Psychic"], umbreon: ["Dark"], leafeon: ["Grass"], glaceon: ["Ice"], sylveon: ["Fairy"] };
+  const EEVEE_STATS = {
+    vaporeon: { hp: 130, atk: 65, def: 60, speed: 65, special: 110, spdef: 95 },
+    jolteon: { hp: 65, atk: 65, def: 60, speed: 130, special: 110, spdef: 95 },
+    flareon: { hp: 65, atk: 130, def: 60, speed: 65, special: 95, spdef: 110 },
+    espeon: { hp: 65, atk: 65, def: 60, speed: 110, special: 130, spdef: 95 },
+    umbreon: { hp: 95, atk: 65, def: 110, speed: 65, special: 60, spdef: 130 },
+    leafeon: { hp: 65, atk: 110, def: 130, speed: 95, special: 60, spdef: 65 },
+    glaceon: { hp: 65, atk: 60, def: 110, speed: 65, special: 130, spdef: 95 },
+    sylveon: { hp: 95, atk: 65, def: 65, speed: 60, special: 110, spdef: 130 }
+  };
   function handleEeveeChoice() {
     const re = new RegExp(`\\b(${Object.keys(EEVEELUTIONS).join("|")})\\b`, "i");
     // The smallest visible clickable things that name exactly one evolution.
@@ -840,9 +850,22 @@
     const team = (state.team || []).filter(m => m && !/eevee/i.test(m.name || "")).map(m => ({ name: m.name, types: m.types || [], level: m.level, bst: finalBst(m.speciesId) }));
     const gyms = gymList().concat(eliteList());
     const next = Math.min(Math.max(state.currentMap || 0, 0), Math.max(gyms.length - 1, 0));
-    const ranked = names.map(n => ({ n, r: b && team.length ? b.scoreCatch({ name: n, types: EEVEELUTIONS[n], bst: 525 }, team, gyms, next, typeMult) : { score: 0 } }))
-      .sort((x, z) => z.r.score - x.r.score);
-    console.log(`[Pokelike Bot] Eevee evolution (next gym: ${gyms[next]?.type || "?"}) -> ` + ranked.map(x => `${x.n} ${x.r.score.toFixed(2)}`).join(" | ") + ` => ${ranked[0].n}`);
+    // All eight have the same stat total, so type coverage alone can't tell them apart: add how they spend it.
+    // A Pokemon fights with one move, so its better attack stat and its speed (moving first) count most,
+    // bulk a little. Espeon/Jolteon hit hard and fast; Glaceon/Flareon hit hard but slowly; Umbreon barely hits.
+    const statBonus = n => {
+      const s = EEVEE_STATS[n];
+      if (!s) return 0;
+      const attack = (Math.max(s.atk, s.special) + s.speed - 200) / 40;
+      const bulk = (s.hp + s.def + s.spdef - 260) / 60;
+      return 0.6 * attack + 0.25 * bulk;
+    };
+    const ranked = names.map(n => {
+      const r = b && team.length ? b.scoreCatch({ name: n, types: EEVEELUTIONS[n], bst: 525 }, team, gyms, next, typeMult) : { score: 0 };
+      const stats = statBonus(n);
+      return { n, types: r.score, stats, r: { ...r, score: r.score + stats } };
+    }).sort((x, z) => z.r.score - x.r.score);
+    console.log(`[Pokelike Bot] Eevee evolution (next gym: ${gyms[next]?.type || "?"}) -> ` + ranked.map(x => `${x.n} ${x.r.score.toFixed(2)} (types ${x.types.toFixed(2)}, stats ${x.stats >= 0 ? "+" : ""}${x.stats.toFixed(2)})`).join(" | ") + ` => ${ranked[0].n}`);
     lastActionAt = Date.now();
     clickEl(byName[ranked[0].n]);
     return `Eevee -> ${ranked[0].n}`;
