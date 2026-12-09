@@ -213,7 +213,7 @@
     choice_band: h => (h.special ? { def: 0.9 } : { off: 1.4, def: 0.9 }),
     choice_specs: h => (h.special ? { off: 1.3 } : {}),
     metronome: h => ({ off: h.dual ? 1.05 : 1.2 }),
-    scope_lens: () => ({ off: 1.15 }), wide_lens: () => ({ off: 1.2 }), expert_belt: () => ({ off: 1.3 }), lagging_tail: () => ({ off: 1.6 }),
+    scope_lens: () => ({ off: 1.15 }), wide_lens: () => ({ off: 1.2 }), expert_belt: () => ({ off: 1.3 }), lagging_tail: () => ({ off: 1.3, def: 0.6 }), // +100% damage, but every foe now always hits first (often an extra hit each)
     quick_claw: () => ({ off: 1.1 }), choice_scarf: () => ({ off: 1.1 }), kings_rock: () => ({ off: 1.15 }), loaded_dice: () => ({ off: 1.08 }),
     rocky_helmet: () => ({ def: 1.12 }), light_ball: () => ({ def: 1.15 }), shell_bell: () => ({ def: 1.08 }), leftovers: () => ({ def: 1.2 }),
     assault_vest: () => ({ def: 1.2 }), red_card: () => ({ def: 1.15 }),
