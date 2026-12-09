@@ -102,6 +102,17 @@
     return Math.min(...team.map(m => m.currentHp / m.maxHp));
   }
 
+  // ---- TM (move tier upgrade) helpers ----
+  const tierOf = m => (m && m.moveTier != null ? m.moveTier : 1);
+  const livingTeam = () => (state.team || []).filter(m => m && m.currentHp > 0);
+  const lowestTier = () => Math.min(...livingTeam().map(tierOf), 9);
+  // The game only offers the TM while a team member's tier is below 2.
+  function tmWouldHelp() { return livingTeam().some(m => tierOf(m) < 2); }
+  function anyFainted() { return (state.team || []).some(m => m && m.currentHp <= 0); }
+  function tmTarget() {
+    return livingTeam().filter(m => tierOf(m) < 2).sort((a, b) => tierOf(a) - tierOf(b) || b.level - a.level)[0] || null;
+  }
+
   // ---- Type matchup: avoid trainers whose specialty types hit our team hard ----
   function typeMult(atk, def) {
     try {
@@ -170,6 +181,7 @@
         if (types) matchupNote[n.id] = `${types.join("/")} Lv${enemyLevel || "?"} strength ${strength.toFixed(2)}`;
         if (strength < OPTIONS.avoidBelow) adj = -70; else if (strength < OPTIONS.cautionBelow) adj = -40; else if (strength > OPTIONS.favoredAbove) adj = 10;
       }
+      if (n.type === "item" && tmWouldHelp()) adj = hpRatio() < OPTIONS.healBelow ? 0 : (lowestTier() < 1 ? 18 : 14); // TM can show up here and beats a wild battle
       return base(n) + adj;
     };
     const base = n => {
@@ -294,6 +306,38 @@
       return null;
     }
 
+    let tmClickedAt = 0;
+    let tmLogged = false;
+    // Item screen: take the TM when it helps, otherwise leave the choice to the human.
+    function handleItemScreen() {
+      const root = document.getElementById("item-screen");
+      const mentions = e => /move tier/i.test(e.textContent || "");
+      const tmEl = [...(root?.querySelectorAll("*") || [])].filter(visible).filter(e => mentions(e) && ![...e.children].some(mentions))[0];
+
+      // A Pokemon-picker pop-up after we clicked the TM: pick the target.
+      if (Date.now() - tmClickedAt < 15000 && tmClickedAt) {
+        const target = tmTarget();
+        const names = [...document.querySelectorAll("[class*='equip-poke-name'],[class*='poke-name']")].filter(visible);
+        const nameEl = target && names.find(e => norm(e.innerText).toLowerCase() === String(target.nickname || target.name).toLowerCase())
+          || (target && names.find(e => norm(e.innerText).toLowerCase().includes(String(target.name).toLowerCase())));
+        if (nameEl) {
+          lastActionAt = Date.now(); tmClickedAt = 0;
+          const row = nameEl.closest("button,[class*='equip-poke'],li,div") || nameEl;
+          const confirmBtn = [...row.querySelectorAll("button")].find(visible);
+          clickEl(confirmBtn || row);
+          return `TM -> ${target.name}`;
+        }
+      }
+      if (!tmEl) return "no TM offered - waiting for you";
+      if (anyFainted()) return "TM offered, but a Pokemon fainted - your call";
+      if (!tmWouldHelp()) return "TM offered, move tiers already high - your call";
+      if (Date.now() - tmClickedAt < 4000) return "TM taken, picking target";
+      tmClickedAt = Date.now(); lastActionAt = Date.now();
+      clickEl(tmEl);
+      if (!tmLogged) { tmLogged = true; console.log("[Pokelike Bot] clicked the TM card; if nothing happens after this, send the item screen to Claude"); }
+      return "taking the TM";
+    }
+
     function tick() {
       if (!running) return;
       timer = setTimeout(tick, OPTIONS.tickMs);
@@ -330,6 +374,7 @@
       }
       if (!hasState) { note = "no run yet"; return badge(`Bot on - ${note}`); }
 
+      if (screen === "item-screen" && hasState) { note = handleItemScreen(); return badge(`Bot on (v${VERSION}) - ${note}`); }
       if (HUMAN_SCREENS.has(screen)) { note = `waiting for you (${screen.replace("-screen", "")})`; return badge(`Bot on - ${note}`); }
 
       if (Date.now() - lastActionAt < 400) return;
