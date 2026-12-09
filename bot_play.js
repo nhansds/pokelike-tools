@@ -1,0 +1,203 @@
+(() => {
+  const VERSION = "0.1.0";
+  const OPTIONS = {
+    tickMs: 500,
+    stuckMs: 25000,
+    battleStuckMs: 90000,
+    healBelow: 0.6,
+    targetKey: "pokelikeBotTargetBadges",
+    defaultTargetBadges: 1
+  };
+
+  const SAFE_PAUSE_SCREENS = new Set(["title-screen", "trainer-screen", "starter-screen"]);
+  const NEXT_BTN_RE = /^\s*(continue|next|ok|okay|done|close|skip|leave|confirm|take|keep|no thanks|got it)\b/i;
+
+  const norm = s => String(s || "").replace(/\s+/g, " ").trim();
+  const visible = el => {
+    if (!el || !(el instanceof Element)) return false;
+    const s = getComputedStyle(el);
+    const r = el.getBoundingClientRect();
+    return s.display !== "none" && s.visibility !== "hidden" && Number(s.opacity) !== 0 && r.width > 3 && r.height > 3;
+  };
+
+  function targetBadges() {
+    const n = Number(localStorage.getItem(OPTIONS.targetKey));
+    return Number.isFinite(n) && n > 0 ? n : OPTIONS.defaultTargetBadges;
+  }
+
+  // Refuse to run anywhere that could touch ranked play or other players.
+  function unsafeReason() {
+    try {
+      if (typeof state !== "object" || !state) return null;
+      if (typeof pk === "object" && pk && (pk.active || pk.server)) return "run verification (pk) is active";
+      for (const k of Object.keys(state)) {
+        if (/ranked/i.test(k) && state[k]) return `state.${k} is set (ranked)`;
+      }
+      if (typeof rankedEmbedded === "function" && rankedEmbedded()) return "ranked page is open";
+      if (typeof slIsActive === "function" && slIsActive()) return "Soul Link (multiplayer) is active";
+      if (/ranked/i.test(location.href)) return "ranked URL";
+    } catch (_) {}
+    return null;
+  }
+
+  function screenId() { return window._currentScreenId || "unknown"; }
+
+  function clickEl(el) {
+    const r = el.getBoundingClientRect();
+    const opts = { bubbles: true, cancelable: true, view: window, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 };
+    el.dispatchEvent(new PointerEvent("pointerdown", opts));
+    el.dispatchEvent(new MouseEvent("mousedown", opts));
+    el.dispatchEvent(new PointerEvent("pointerup", opts));
+    el.dispatchEvent(new MouseEvent("mouseup", opts));
+    el.dispatchEvent(new MouseEvent("click", opts));
+  }
+
+  // Visible clickable things inside the current screen (buttons, [onclick], pointer cursor), outermost only.
+  function clickablesIn(root) {
+    if (!root) return [];
+    const all = [...root.querySelectorAll("button,a,[role='button'],[onclick],div,span,li,img")].filter(visible);
+    const hits = all.filter(el => el.matches("button,a,[role='button'],[onclick]") || getComputedStyle(el).cursor === "pointer");
+    return hits.filter(el => !hits.some(o => o !== el && o.contains(el)));
+  }
+
+  function describe(el) {
+    return { tag: el.tagName, id: el.id, cls: String(el.className).slice(0, 60), text: norm(el.innerText).slice(0, 60) };
+  }
+
+  function hpRatio() {
+    const team = (state.team || []).filter(m => m && m.maxHp);
+    if (!team.length) return 1;
+    return Math.min(...team.map(m => m.currentHp / m.maxHp));
+  }
+
+  // Greedy route: heal when hurt, otherwise fights (XP) first, boss when it is the only way forward.
+  function pickNode() {
+    const nodes = getAccessibleNodes(state.map);
+    if (!nodes.length) return null;
+    const hurt = hpRatio() < OPTIONS.healBelow;
+    const score = n => {
+      switch (n.type) {
+        case "pokecenter": return hurt ? 100 : 15;
+        case "trainer": return hurt ? 10 : 60;
+        case "battle": return hurt ? 12 : 50;
+        case "item": return 40;
+        case "catch": return 30;
+        case "question": return 20;
+        case "boss": return 70;
+        default: return 5;
+      }
+    };
+    return nodes.map(n => ({ n, s: score(n) + Math.random() })).sort((a, b) => b.s - a.s)[0].n;
+  }
+
+  function createBot() {
+    let running = false;
+    let timer = null;
+    let lastKey = "";
+    let lastChangeAt = Date.now();
+    let lastActionAt = 0;
+    let note = "starting";
+
+    function badge(text, tone) {
+      let b = document.getElementById("pokelike-bot-badge");
+      if (!b) {
+        b = document.createElement("div");
+        b.id = "pokelike-bot-badge";
+        b.style.cssText = "position:fixed;left:12px;bottom:12px;z-index:2147483647;color:#fff;padding:8px 10px;border-radius:8px;font:12px/1.35 system-ui,sans-serif;box-shadow:0 2px 10px rgba(0,0,0,.35);pointer-events:none;white-space:pre-line;max-width:340px";
+        document.documentElement.appendChild(b);
+      }
+      b.textContent = text;
+      b.style.background = tone === "good" ? "rgba(20,120,40,.94)" : tone === "warn" ? "rgba(145,85,0,.94)" : "rgba(0,0,0,.84)";
+    }
+
+    function beep() {
+      try {
+        const a = new AudioContext(), o = a.createOscillator(), g = a.createGain();
+        o.connect(g); g.connect(a.destination); o.frequency.value = 660; g.gain.value = 0.06; o.start();
+        setTimeout(() => { o.stop(); a.close(); }, 400);
+      } catch (_) {}
+    }
+
+    function halt(reason, tone = "warn", extra) {
+      running = false;
+      clearTimeout(timer);
+      badge(`Bot stopped: ${reason}`, tone);
+      console.log(`[Pokelike Bot] stopped: ${reason}`, extra || "");
+      beep();
+    }
+
+    function learn(screen) {
+      const root = document.getElementById(screen);
+      const items = clickablesIn(root).map(describe);
+      console.group(`[Pokelike Bot] UNKNOWN SCREEN "${screen}" - please send this to Claude`);
+      console.log(JSON.stringify({ screen, text: norm(root?.innerText).slice(0, 600), clickables: items }, null, 1));
+      console.groupEnd();
+      halt(`don't know screen "${screen}" yet (see console)`, "warn");
+    }
+
+    function act(screen) {
+      const root = document.getElementById(screen);
+      const items = clickablesIn(root);
+      const next = items.find(el => NEXT_BTN_RE.test(norm(el.innerText)) || /next|continue|confirm|ok/i.test(el.id));
+      if (next) { clickEl(next); return `clicked "${norm(next.innerText).slice(0, 20) || next.id}"`; }
+      return null;
+    }
+
+    function tick() {
+      if (!running) return;
+      timer = setTimeout(tick, OPTIONS.tickMs);
+
+      const bad = unsafeReason();
+      if (bad) return halt(`unsafe mode: ${bad}`);
+      if (typeof state !== "object" || !state) { note = "no run yet"; return badge(`Bot on - ${note}`); }
+
+      const screen = screenId();
+      const badges = state.badges || 0;
+      const key = `${screen}|${badges}|${state.currentNode?.id}|${state.team?.map(m => m.currentHp).join(",")}`;
+      if (key !== lastKey) { lastKey = key; lastChangeAt = Date.now(); }
+      const idleFor = Date.now() - lastChangeAt;
+
+      if (badges >= targetBadges()) {
+        return halt(`reached ${badges} badge(s)`, "good");
+      }
+
+      if (screen === "gameover-screen") return halt("game over (team lost)");
+      if (screen === "win-screen") return halt("run won");
+      if (SAFE_PAUSE_SCREENS.has(screen)) { note = "waiting for you to pick a starter"; return badge(`Bot on - ${note}`); }
+
+      if (Date.now() - lastActionAt < 400) return;
+
+      const stuckLimit = screen === "battle-screen" ? OPTIONS.battleStuckMs : OPTIONS.stuckMs;
+      if (idleFor > stuckLimit) return learn(screen);
+
+      if (screen === "map-screen") {
+        const node = pickNode();
+        if (!node) return halt("no accessible map nodes");
+        lastActionAt = Date.now();
+        note = `map -> ${node.type} ${node.id}`;
+        Promise.resolve(onNodeClick(node)).catch(e => console.warn("[Pokelike Bot] onNodeClick error", e));
+      } else if (screen === "battle-screen") {
+        note = "battle running";
+      } else if (screen === "badge-screen") {
+        const btn = document.getElementById("btn-next-map");
+        if (btn && visible(btn)) { lastActionAt = Date.now(); clickEl(btn); note = "next map"; }
+      } else {
+        const did = act(screen);
+        if (did) { lastActionAt = Date.now(); note = `${screen}: ${did}`; }
+        else if (idleFor > 4000) return learn(screen);
+        else note = `${screen}: looking`;
+      }
+      badge(`Bot on (v${VERSION}) - badges ${badges}/${targetBadges()}\n${note}\nHP ${(hpRatio() * 100) | 0}%`);
+    }
+
+    return {
+      start() { if (running) return; running = true; lastChangeAt = Date.now(); console.log(`[Pokelike Bot] v${VERSION} started`); timer = setTimeout(tick, 200); },
+      stop(reason = "disabled") { running = false; clearTimeout(timer); document.getElementById("pokelike-bot-badge")?.remove(); console.log(`[Pokelike Bot] ${reason}`); },
+      status() { return { running, screen: screenId(), note, badges: state?.badges, target: targetBadges() }; }
+    };
+  }
+
+  window.__pokelikeBot?.stop?.("reloaded");
+  window.__pokelikeBot = createBot();
+  window.__pokelikeBot.start();
+})();

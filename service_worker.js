@@ -1,6 +1,6 @@
 async function getState() {
-  const { enabled = false, shinyHunt = false } = await chrome.storage.local.get(["enabled", "shinyHunt"]);
-  return { enabled, shinyHunt };
+  const { enabled = false, shinyHunt = false, bot = false } = await chrome.storage.local.get(["enabled", "shinyHunt", "bot"]);
+  return { enabled, shinyHunt, bot };
 }
 function isPokelikeUrl(url = "") { return /^https:\/\/pokelike\.xyz\//.test(url); }
 async function injectFile(tabId, file) {
@@ -10,6 +10,7 @@ async function applyStateToTab(tabId, url, state) {
   if (!tabId || !isPokelikeUrl(url)) return;
   await injectFile(tabId, state.enabled ? "patch.js" : "unpatch.js");
   await injectFile(tabId, state.shinyHunt ? "shiny_hunt.js" : "shiny_stop.js");
+  await injectFile(tabId, state.bot ? "bot_play.js" : "bot_stop.js");
 }
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   (async () => {
@@ -19,6 +20,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       const next = { ...current };
       if ("enabled" in message) next.enabled = Boolean(message.enabled);
       if ("shinyHunt" in message) next.shinyHunt = Boolean(message.shinyHunt);
+      if ("bot" in message) next.bot = Boolean(message.bot);
+      // The play bot and the shiny hunt both drive the game, so only one may run.
+      if (message.bot && next.shinyHunt) next.shinyHunt = false;
+      if (message.shinyHunt && next.bot) next.bot = false;
       await chrome.storage.local.set(next);
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
       if (tab?.id) await applyStateToTab(tab.id, tab.url, next);
