@@ -739,6 +739,43 @@
     return Object.keys(out).length ? out : null;
   }
 
+  // ---- Eevee evolution choice ----
+  // When the game offers Eevee's evolutions, pick the one that helps most against the gyms still ahead,
+  // scored like a catch (coverage, defense, type learning) against the rest of the team.
+  const EEVEELUTIONS = { vaporeon: ["Water"], jolteon: ["Electric"], flareon: ["Fire"], espeon: ["Psychic"], umbreon: ["Dark"], leafeon: ["Grass"], glaceon: ["Ice"], sylveon: ["Fairy"] };
+  function handleEeveeChoice() {
+    const re = new RegExp(`\\b(${Object.keys(EEVEELUTIONS).join("|")})\\b`, "i");
+    // The smallest visible clickable things that name exactly one evolution.
+    const els = [...document.querySelectorAll("button, [onclick], [data-evo], [data-species], .poke-card, .evo-option, .evo-choice, div, li")]
+      .filter(el => visible(el) && el.offsetWidth < 600 && re.test(el.innerText || ""));
+    const named = els.filter(el => { const m = (el.innerText || "").match(new RegExp(re.source, "gi")); return m && new Set(m.map(x => x.toLowerCase())).size === 1; });
+    const byName = {};
+    for (const el of named) {
+      const name = (el.innerText.match(re) || [])[0].toLowerCase();
+      const cur = byName[name];
+      const clickable = el.matches("button, [onclick]") || getComputedStyle(el).cursor === "pointer";
+      if (!clickable) continue;
+      if (!cur || cur.contains(el)) byName[name] = el; // prefer the innermost clickable element
+    }
+    const names = Object.keys(byName);
+    if (names.length < 2) return null; // not an Eevee choice
+    // Only a real choice: the options sit together in a box that talks about Eevee / evolving, outside battles
+    // and the team bar (where an enemy Flareon and Jolteon could also appear).
+    let box = byName[names[0]];
+    while (box && !names.every(n => box.contains(byName[n]))) box = box.parentElement;
+    if (!box || screenId() === "battle-screen" || box.closest("#team-bar, .battle-field") || !/eevee|evolv/i.test(box.innerText || "")) return null;
+    const b = window.__pokelikeBrain;
+    const team = (state.team || []).filter(m => m && !/eevee/i.test(m.name || "")).map(m => ({ name: m.name, types: m.types || [], level: m.level, bst: finalBst(m.speciesId) }));
+    const gyms = gymList().concat(eliteList());
+    const next = Math.min(Math.max(state.currentMap || 0, 0), Math.max(gyms.length - 1, 0));
+    const ranked = names.map(n => ({ n, r: b && team.length ? b.scoreCatch({ name: n, types: EEVEELUTIONS[n], bst: 525 }, team, gyms, next, typeMult) : { score: 0 } }))
+      .sort((x, z) => z.r.score - x.r.score);
+    console.log(`[Pokelike Bot] Eevee evolution (next gym: ${gyms[next]?.type || "?"}) -> ` + ranked.map(x => `${x.n} ${x.r.score.toFixed(2)}`).join(" | ") + ` => ${ranked[0].n}`);
+    lastActionAt = Date.now();
+    clickEl(byName[ranked[0].n]);
+    return `Eevee -> ${ranked[0].n}`;
+  }
+
   function pickNodeLearned(b) {
     const nodes = getAccessibleNodes(state.map);
     if (!nodes.length) return null;
@@ -1395,6 +1432,10 @@
         if (tmNote) { note = tmNote; return badge(`Bot on (v${VERSION}) - ${note}`); }
       }
       if (screen === "item-screen" && hasState) { note = handleItemScreen(); return badge(`Bot on (v${VERSION}) - ${note}`); }
+      if (hasState && Date.now() - lastActionAt >= 800) {
+        const ev = handleEeveeChoice();
+        if (ev) { note = ev; return badge(`Bot on (v${VERSION}) - ${note}`); }
+      }
       if (screen === "catch-screen" && hasState) { note = handleCatchScreen(); return badge(`Bot on (v${VERSION}) - ${note}`); }
       if (HUMAN_SCREENS.has(screen)) { note = `waiting for you (${screen.replace("-screen", "")})`; return badge(`Bot on - ${note}`); }
 
