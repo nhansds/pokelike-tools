@@ -255,6 +255,7 @@
   }
   let warnedNoTypes = false;
   let elitePrepDone = null;
+  let chosenArranged = null; // node whose team order was already decided
 
   // ---- Learned decisions ----
   // Game objects -> plain rows the brain understands.
@@ -415,12 +416,81 @@
   }
   // Typical stats for a foe we only know by types and level (trainers, wild Pokemon).
   const DEFAULT_BS = { hp: 60, atk: 70, def: 65, speed: 65, special: 65, spdef: 65 };
-  function simulateGym(foes, healed) {
+  // Whole battle order (team indices, first = lead; fainted members last). With real foe stats (gyms, Elite
+  // Four) every order of the healthy members is simulated and the best kept; otherwise members are ranked
+  // by how well they do against these foes, healthy ones first.
+  function permutations(a) {
+    if (a.length <= 1) return [a.slice()];
+    const out = [];
+    a.forEach((x, i) => { for (const p of permutations(a.slice(0, i).concat(a.slice(i + 1)))) out.push([x, ...p]); });
+    return out;
+  }
+  function bestOrder(foes, healed) {
+    const team = (state.team || []).filter(Boolean);
+    if (!team.length || !foes || !foes.length) return null;
+    const alive = team.map((m, i) => i).filter(i => healed || team[i].currentHp > 0);
+    const down = team.map((m, i) => i).filter(i => !alive.includes(i));
+    const hp = m => (healed ? 1 : m.maxHp ? Math.max(0, m.currentHp) / m.maxHp : 1);
+    const score = i => strengthVs(team[i], foes) * (0.4 + 0.6 * hp(team[i]));
+    const greedy = alive.slice().sort((a, z) => score(z) - score(a));
+    if (foes.every(f => f.baseStats) && alive.length) {
+      let best = null;
+      for (const p of permutations(alive)) {
+        const sim = simulateGym(foes, healed, p.concat(down));
+        if (!sim) continue;
+        const key = (sim.won ? 1 : 0) * 10 + sim.margin;
+        if (!best || key > best.key + 1e-9) best = { key, order: p.concat(down), sim };
+      }
+      if (best) return { order: best.order, sim: best.sim, simulated: true };
+    }
+    const order = greedy.concat(down);
+    return { order, sim: null, simulated: false, quality: orderQuality(order, score) };
+  }
+  // Later slots matter less: the lead fights most, the next one only if the lead falls, and so on.
+  function orderQuality(order, score) { return order.reduce((q, i, k) => q + score(i) / Math.pow(2, k), 0); }
+  // Rearrange the team to this order with the game's own swap (lead <-> slot n), as dragging would.
+  function applyOrder(order) {
+    if (typeof swapPartyLeadWith !== "function") return false;
+    const want = order.map(i => state.team[i]);
+    let moved = false;
+    for (let p = want.length - 1; p >= 1; p--) {
+      if (state.team[p] === want[p]) continue;
+      const at = state.team.indexOf(want[p]);
+      if (at > 0) swapPartyLeadWith(at); // bring it to the front...
+      swapPartyLeadWith(p);              // ...then into its slot
+      moved = true;
+    }
+    return moved;
+  }
+  // Choose and apply the best order against these foes if it is clearly better than the current one.
+  function arrangeFor(foes, label) {
+    const team = (state.team || []).filter(Boolean);
+    if (!foes || team.length < 2) return false;
+    const best = bestOrder(foes);
+    if (!best) return false;
+    const cur = team.map((m, i) => i);
+    if (best.order.every((i, k) => i === cur[k])) return false;
+    let better;
+    if (best.simulated) {
+      const now = simulateGym(foes, false, cur);
+      better = !now || (best.sim.won && !now.won) || best.sim.margin > now.margin + 0.03;
+    } else {
+      const hp = m => (m.maxHp ? Math.max(0, m.currentHp) / m.maxHp : 1);
+      const score = i => strengthVs(team[i], foes) * (0.4 + 0.6 * hp(team[i]));
+      better = orderQuality(best.order, score) > orderQuality(cur.filter(i => team[i].currentHp > 0).concat(cur.filter(i => !(team[i].currentHp > 0))), score) * 1.03;
+    }
+    if (!better) return false;
+    const names = best.order.map(i => team[i].name);
+    if (!applyOrder(best.order)) return false;
+    console.log(`[Pokelike Bot] order for ${label}: ${names.join(" > ")}${best.sim ? ` (sim: ${best.sim.ours.join(", ")})` : ""}`);
+    return true;
+  }
+
+  function simulateGym(foes, healed, order) {
     if (!foes || !foes.length) return null;
+    if (!order) { const best = bestOrder(foes, healed); return best ? best.sim : null; }
     foes = foes.map(f => (f.baseStats ? f : { ...f, baseStats: DEFAULT_BS, types: f.types && f.types.length ? f.types : ["Normal"] }));
     const team = (state.team || []).filter(Boolean);
-    const lead = bestLead(foes, healed).idx;
-    const order = [lead, ...team.map((_, i) => i).filter(i => i !== lead)];
     const ours = order.map(i => team[i]).filter(m => healed || m.currentHp > 0).map(m => {
       const bs = m.baseStats || {};
       const max = m.maxHp || hpAt(bs.hp, m.level);
@@ -1157,18 +1227,18 @@
         chosen = null;
         if (!node) return halt("no accessible map nodes");
         const foes = nodeFoes(node, window.__pokelikeBrain);
-        if (foes && typeof swapPartyLeadWith === "function") {
-          const lead = bestLead(foes);
-          if (lead.idx > 0 && lead.gain > 1.03) {
-            swapPartyLeadWith(lead.idx);
+        if (foes && typeof swapPartyLeadWith === "function" && chosenArranged !== `${state.runSeed}:${state.currentMap}:${node.id}`) {
+          const what = node.type === "boss" ? `${nextGym()?.elite ? "Elite Four" : "gym"} (${nextGym()?.type || "?"})` : node.type === "trainer" ? `trainer (${(trainerTypes(node) || []).join("/") || "?"})` : "wild battle";
+          chosenArranged = `${state.runSeed}:${state.currentMap}:${node.id}`;
+          let changed = false;
+          try { changed = arrangeFor(foes, what); } catch (e) { console.warn("[Pokelike Bot] order error", e); }
+          if (changed) {
             chosen = { id: node.id, at: Date.now() };
             lastActionAt = Date.now();
-            const what = node.type === "boss" ? `gym (${nextGym()?.type || "?"})` : node.type === "trainer" ? `trainer (${(foes[0].types || []).join("/") || "?"})` : "wild battle";
-            console.log(`[Pokelike Bot] lead for ${what}: ${lead.name} instead of ${lead.cur} (x${lead.gain.toFixed(2)} stronger)`);
-            note = `lead -> ${lead.name} for ${what}`;
+            note = `team order set for ${what}`;
             return badge(`Bot on (v${VERSION}) - ${note}`);
           }
-          if (node.type !== "battle") console.log(`[Pokelike Bot] lead for ${node.type === "boss" ? "gym" : "trainer (" + ((foes[0].types || []).join("/") || "?") + ")"}: keeping ${lead.cur}`);
+          if (node.type !== "battle") console.log(`[Pokelike Bot] order for ${what}: keeping ${(state.team || []).map(m => m.name).join(" > ")}`);
         }
         lastActionAt = Date.now();
         defeats = 0; // the run is playing normally, so earlier defeats were ordinary losses, not a broken loop
@@ -1217,15 +1287,10 @@
         const key = `${state.runSeed}:${state.eliteIndex || 0}`;
         if (foe && elitePrepDone !== key) {
           elitePrepDone = key;
-          const lead = bestLead(foe.team.map(f => ({ ...f, moveTier: 2 })));
-          if (lead.idx > 0 && lead.gain > 1.03 && typeof swapPartyLeadWith === "function") {
-            const was = state.team[0]?.name;
-            try { swapPartyLeadWith(lead.idx); } catch (_) {}
-            console.log(`[Pokelike Bot] lead for ${foe.name} (${foe.type}): ${state.team[0]?.name} instead of ${was}`);
-            lastActionAt = Date.now(); note = `elite prep: lead ${state.team[0]?.name}`;
-            return;
-          }
-          console.log(`[Pokelike Bot] lead for ${foe.name} (${foe.type}): keeping ${state.team[0]?.name}`);
+          let changed = false;
+          try { changed = arrangeFor(foe.team.map(f => ({ ...f, moveTier: 2 })), `${foe.name} (${foe.type})`); } catch (e) { console.warn("[Pokelike Bot] order error", e); }
+          if (changed) { lastActionAt = Date.now(); note = `elite prep: lead ${state.team[0]?.name}`; return; }
+          console.log(`[Pokelike Bot] order for ${foe.name} (${foe.type}): keeping ${(state.team || []).map(m => m.name).join(" > ")}`);
         }
         if (Date.now() - lastActionAt < 800) return;
         const root = document.getElementById("elite-prep-screen");
