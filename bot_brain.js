@@ -367,7 +367,10 @@
     const pBoss = ctx.pBoss == null ? 0.5 : ctx.pBoss;
     const points = pointsFor(pBoss);
 
-    const dTier = ctx.canTm ? e.dTier : 0;
+    // A move upgrade helps one Pokemon; levels from a fight go to the whole team. So a tier counts for less
+    // the bigger the team (full value alone, about 40% with four).
+    const alive = Math.max(1, n - Math.max(0, ctx.fainted || 0));
+    const dTier = ctx.canTm ? e.dTier * 2 / (alive + 1) : 0;
     const dTeam = ctx.teamRoom > 0 ? e.dTeam : 0;
     const dHp = type === "pokecenter" ? Math.max(0, 1 - (ctx.hpMean == null ? 1 : ctx.hpMean)) : e.dHp;
     let pLoss = e.lost;
@@ -429,10 +432,16 @@
     };
   }
 
+  // What one expected level is worth right now (same units as evaluate's scores), for looking ahead on the map.
+  function levelValue(ctx) {
+    const L = Math.max(ctx.avgLevel || 5, 1);
+    return pointsFor(ctx.pBoss == null ? 0.5 : ctx.pBoss) * brain.w[1] * Math.log((L + 1) / L);
+  }
+  const expectedLevels = type => Math.max(0, expected(type).dLevel || 0);
   function foesFor(type) { return Math.max(1, Math.round(expected(type).foes || 1)); }
   function reset() { brain = fresh(); save(); }
 
-  const api = { features, predictWin, learnFight, nodeKey, recordNode, recordFoes, learnTier, tierMult, recordRun, newRun, scoreCatch, recordCatch, scoreItem, recordItem, isUsable: id => USABLE.has(id), heldEffect, evaluate, backfill, foesFor, summary, reset, raw: () => brain, FEATURES };
+  const api = { features, predictWin, learnFight, nodeKey, recordNode, recordFoes, learnTier, tierMult, recordRun, newRun, scoreCatch, recordCatch, scoreItem, recordItem, isUsable: id => USABLE.has(id), heldEffect, evaluate, levelValue, expectedLevels, backfill, foesFor, summary, reset, raw: () => brain, FEATURES };
   root.__pokelikeBrain = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(typeof window !== "undefined" ? window : globalThis);

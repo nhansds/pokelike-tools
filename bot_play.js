@@ -204,6 +204,8 @@
       const anyGen = state.gen2Mode || state.gen3Mode || state.gen4Mode || state.gen5Mode || state.gen6Mode;
       // Only the classic (Kanto) pool is certain; other regions use pools we can't name reliably.
       let pool = state.gen2Mode && Array.isArray(cfg.gen2Pool) ? cfg.gen2Pool : !anyGen ? cfg.pool : null;
+      // No pool (gentleman, ace trainer...): the game picks from all species, so use a spread of them.
+      if ((!Array.isArray(pool) || !pool.length) && !anyGen) return anySpecies(lvl);
       if (!Array.isArray(pool) || !pool.length) return null;
       let ids = [...new Set(pool)];
       if (typeof minLevelForSpecies === "function") {
@@ -216,9 +218,39 @@
         let e = null;
         try { e = typeof getStaticPokedexEntry === "function" ? getStaticPokedexEntry(id) : null; } catch (_) {}
         if (!e && window.__POKEDEX__) e = window.__POKEDEX__[id];
-        if (e && e.baseStats && Array.isArray(e.types)) out.push({ name: e.name, types: e.types, baseStats: e.baseStats, speciesId: id, level: lvl });
+        if (e && e.baseStats && Array.isArray(e.types)) out.push({ name: e.name, types: e.types, baseStats: e.baseStats, speciesId: id, level: lvl, moveTier: mapMoveTier() });
       }
       return out.length ? out : null;
+    } catch (_) { return null; }
+  }
+  // Move tier enemies get on this map (the game's own function; its name has a non-Latin letter, so find it).
+  let moveTierFn;
+  function mapMoveTier() {
+    try {
+      if (moveTierFn === undefined) moveTierFn = window[Object.keys(window).find(k => /^getMove.ierForMap$/.test(k))] || null;
+      const v = moveTierFn ? Number(moveTierFn(state.currentMap || 0)) : NaN;
+      return Number.isFinite(v) ? v : 0;
+    } catch (_) { return 0; }
+  }
+  // Trainers without a fixed pool can bring almost anything: an even spread of every species that can appear
+  // at this level (evolved for the level), at most 24, standing for "a random Pokemon".
+  function anySpecies(lvl) {
+    try {
+      const dex = window.__POKEDEX__;
+      if (!dex) return null;
+      let ids = Object.keys(dex).map(Number).filter(id => id > 0 && id <= 493);
+      if (typeof minLevelForSpecies === "function") ids = ids.filter(id => { try { return minLevelForSpecies(id) <= lvl; } catch (_) { return true; } });
+      if (typeof resolveEvoForLevel === "function") ids = [...new Set(ids.map(id => { try { const r = resolveEvoForLevel(id, lvl); return typeof r === "number" ? r : id; } catch (_) { return id; } }))];
+      ids.sort((a, z) => a - z);
+      const step = Math.max(1, ids.length / 24);
+      const out = [];
+      for (let k = 0; k < ids.length && out.length < 24; k += step) {
+        const id = ids[Math.floor(k)], e = dex[id];
+        if (e && e.baseStats && Array.isArray(e.types)) out.push({ name: e.name, types: e.types, baseStats: e.baseStats, speciesId: id, level: lvl, moveTier: mapMoveTier() });
+      }
+      if (!out.length) return null;
+      out.anyone = true;
+      return out;
     } catch (_) { return null; }
   }
   function enemyLevelFor(node) {
@@ -435,10 +467,12 @@
     const greedy = alive.slice().sort((a, z) => score(z) - score(a));
     if (foes.every(f => f.baseStats) && alive.length) {
       let best = null;
-      for (const p of permutations(alive)) {
-        const sim = simulateGym(foes, healed, p.concat(down));
+      const perms = permutations(alive);
+      const limit = Math.max(2, Math.floor(6000 / perms.length)); // keep it to a few thousand simulated fights
+      for (const p of perms) {
+        const sim = simulateGym(foes, healed, p.concat(down), limit);
         if (!sim) continue;
-        const key = (sim.won ? 1 : 0) * 10 + sim.margin;
+        const key = (sim.wonShare != null ? sim.wonShare : sim.won ? 1 : 0) * 10 + sim.margin;
         if (!best || key > best.key + 1e-9) best = { key, order: p.concat(down), sim };
       }
       if (best) return { order: best.order, sim: best.sim, simulated: true };
@@ -473,7 +507,8 @@
     let better;
     if (best.simulated) {
       const now = simulateGym(foes, false, cur);
-      better = !now || (best.sim.won && !now.won) || best.sim.margin > now.margin + 0.03;
+      const won = x => (x.wonShare != null ? x.wonShare : x.won ? 1 : 0);
+      better = !now || won(best.sim) > won(now) + 0.02 || best.sim.margin > now.margin + 0.03;
     } else {
       const hp = m => (m.maxHp ? Math.max(0, m.currentHp) / m.maxHp : 1);
       const score = i => strengthVs(team[i], foes) * (0.4 + 0.6 * hp(team[i]));
@@ -486,9 +521,36 @@
     return true;
   }
 
-  function simulateGym(foes, healed, order) {
+  // The teams to simulate against. A trainer's candidate list (every species it could bring) is not its team:
+  // it fields `count` of them, so each possible team is played out (an even sample when there are many).
+  function foeTeams(foes, limit) {
+    const k = foes.count;
+    if (!(k > 0) || foes.length <= k) return [foes];
+    const all = [];
+    const pick = (start, cur) => {
+      if (all.length > 400) return;
+      if (cur.length === k) { all.push(cur.slice()); return; }
+      for (let i = start; i < foes.length; i++) { cur.push(foes[i]); pick(i + 1, cur); cur.pop(); }
+    };
+    pick(0, []);
+    const max = Math.max(2, limit || 20);
+    if (all.length <= max) return all;
+    const step = all.length / max;
+    return Array.from({ length: max }, (_, i) => all[Math.floor(i * step)]);
+  }
+  function simulateGym(foes, healed, order, limit) {
     if (!foes || !foes.length) return null;
     if (!order) { const best = bestOrder(foes, healed); return best ? best.sim : null; }
+    const teams = foeTeams(foes, limit);
+    if (teams.length === 1) return simOnce(teams[0], healed, order);
+    const sims = teams.map(t => simOnce(t, healed, order)).filter(Boolean);
+    if (!sims.length) return null;
+    const avg = f => sims.reduce((a, x) => a + f(x), 0) / sims.length;
+    const worst = sims.reduce((a, x) => (x.margin < a.margin ? x : a), sims[0]);
+    return { p: avg(x => x.p), won: avg(x => (x.won ? 1 : 0)) >= 0.5, wonShare: avg(x => (x.won ? 1 : 0)), margin: avg(x => x.margin), ours: worst.ours, theirs: worst.theirs, teams: sims.length };
+  }
+  function simOnce(foes, healed, order) {
+    if (!foes || !foes.length) return null;
     foes = foes.map(f => (f.baseStats ? f : { ...f, baseStats: DEFAULT_BS, types: f.types && f.types.length ? f.types : ["Normal"] }));
     const team = (state.team || []).filter(Boolean);
     const ours = order.map(i => team[i]).filter(m => healed || m.currentHp > 0).map(m => {
@@ -540,6 +602,27 @@
     return false;
   }
 
+  // Most levels still to be had on the way to the gym after this node: the best path's sum of expected level
+  // gains (trainers give the most). Paths with more fights ahead beat paths of items and catches.
+  function levelsAhead(id, b) {
+    const map = state.map;
+    if (!map || !map.nodes || !Array.isArray(map.edges)) return 0;
+    const memo = {};
+    const best = cur => {
+      if (cur in memo) return memo[cur];
+      memo[cur] = 0;
+      let m = 0;
+      for (const e of map.edges) {
+        if (e.from !== cur) continue;
+        const node = map.nodes[e.to];
+        if (!node || node.type === "boss") continue;
+        m = Math.max(m, b.expectedLevels(node.type === "question" ? "question" : node.type) + best(e.to));
+      }
+      return (memo[cur] = m);
+    };
+    return best(id);
+  }
+
   // Saved route log (last 400 choices), so a run's path can be reviewed afterwards.
   const ROUTES_KEY = "pokelikeBotRoutes";
   function logRoute(ctx, options, chosen, why) {
@@ -551,7 +634,7 @@
           o.trainer = n.trainerSprite || "aceTrainer";
           const ty = trainerTypes(n); if (ty) o.trainerTypes = ty;
           const lv = enemyLevelFor(n); if (lv) o.level = lv;
-          const c = trainerCandidates(n, lv || 5); if (c) o.couldBring = c.map(f => f.name);
+          const c = trainerCandidates(n, lv || 5); if (c) o.couldBring = c.anyone ? "any species" : c.map(f => f.name);
         }
         if (n.type === "battle" || n.type === "boss") { const lv = enemyLevelFor(n); if (lv) o.level = lv; }
         return o;
@@ -560,7 +643,7 @@
         t: new Date().toISOString(), run: state.runSeed, map: state.currentMap, badges: state.badges, why,
         team: (state.team || []).filter(Boolean).map(m => `${m.name} Lv${m.level} ${m.maxHp ? Math.round(Math.max(0, m.currentHp) / m.maxHp * 100) : "?"}%${m.heldItem ? " @" + (m.heldItem.name || m.heldItem.id) : ""}`),
         gymWin: pct(ctx.pBoss), gymWinHealed: pct(ctx.pBossHealed), hp: pct(ctx.hpMean), fainted: ctx.fainted,
-        options: options.map(o => ({ ...nodeInfo(o.n), score: o.score != null ? +o.score.toFixed(1) : undefined, win: pct(o.pWin) ?? undefined, toCenter: o.toCenter || undefined })),
+        options: options.map(o => ({ ...nodeInfo(o.n), score: o.score != null ? +o.score.toFixed(1) : undefined, win: pct(o.pWin) ?? undefined, toCenter: o.toCenter || undefined, levelsAhead: o.ahead != null ? +o.ahead.toFixed(1) : undefined })),
         chose: chosen.id
       };
       const list = JSON.parse(localStorage.getItem(ROUTES_KEY) || "[]");
@@ -592,6 +675,13 @@
         try { if (foes && foes[0] && foes[0].baseStats) { const sim = simulateGym(foes, false); if (sim) pCap = sim.p; } } catch (_) {}
       }
       const ev = b.evaluate({ type: n.type, fightX, pCap }, ctx);
+      // Look ahead: levels the best path after this node can still give (discounted: not certain, and risky).
+      if (typeof b.levelValue === "function") {
+        ev.ahead = levelsAhead(n.id, b);
+        // Counted less with a hurt team: those fights are only worth it after healing.
+        const fit = (ctx.hpMean == null ? 1 : ctx.hpMean) * (ctx.fainted > 0 ? 0.3 : 1);
+        ev.score += 0.4 * fit * b.levelValue(ctx) * ev.ahead;
+      }
       // Hurt team, no Pokemon Center right here: prefer paths that still lead to one before the gym.
       if (hurt && n.type !== "pokecenter" && centerAhead(n.id)) {
         const bonus = Math.max(10, 150 * Math.max(0, (ctx.pBossHealed ?? 1) - ctx.pBoss)) * 0.6;
@@ -599,7 +689,7 @@
       }
       return { n, ev, s: ev.score + Math.random() * 0.5 };
     }).sort((a, z) => z.s - a.s);
-    logRoute(ctx, rows.map(r => ({ n: r.n, score: r.ev.score, pWin: r.ev.pWin, toCenter: !!r.ev.toCenter })), rows[0].n, "best score");
+    logRoute(ctx, rows.map(r => ({ n: r.n, score: r.ev.score, pWin: r.ev.pWin, toCenter: !!r.ev.toCenter, ahead: r.ev.ahead })), rows[0].n, "best score");
     console.log(`[Pokelike Bot] route (gym win ${(ctx.pBoss * 100).toFixed(0)}%${ctx.sim ? ` [sim: ${ctx.sim.ours.join(", ")} vs ${ctx.sim.theirs.join(", ")}]` : ""}, HP ${(ctx.hpMean * 100).toFixed(0)}%) -> ` +
       rows.map(r => `${r.n.type} ${r.n.id}: ${r.ev.score.toFixed(1)}${r.ev.pWin != null ? ` win ${(r.ev.pWin * 100).toFixed(0)}%` : ""}${r.ev.toCenter ? " (to center)" : ""}`).join(" | ") + ` => ${rows[0].n.type}`);
     return rows[0].n;
