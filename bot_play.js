@@ -468,6 +468,35 @@
     return false;
   }
 
+  // Saved route log (last 400 choices), so a run's path can be reviewed afterwards.
+  const ROUTES_KEY = "pokelikeBotRoutes";
+  function logRoute(ctx, options, chosen, why) {
+    try {
+      const pct = v => (v == null ? null : Math.round(v * 100));
+      const nodeInfo = n => {
+        const o = { id: n.id, type: n.type };
+        if (n.type === "trainer") {
+          o.trainer = n.trainerSprite || "aceTrainer";
+          const ty = trainerTypes(n); if (ty) o.trainerTypes = ty;
+          const lv = enemyLevelFor(n); if (lv) o.level = lv;
+          const c = trainerCandidates(n, lv || 5); if (c) o.couldBring = c.map(f => f.name);
+        }
+        if (n.type === "battle" || n.type === "boss") { const lv = enemyLevelFor(n); if (lv) o.level = lv; }
+        return o;
+      };
+      const entry = {
+        t: new Date().toISOString(), run: state.runSeed, map: state.currentMap, badges: state.badges, why,
+        team: (state.team || []).filter(Boolean).map(m => `${m.name} Lv${m.level} ${m.maxHp ? Math.round(Math.max(0, m.currentHp) / m.maxHp * 100) : "?"}%${m.heldItem ? " @" + (m.heldItem.name || m.heldItem.id) : ""}`),
+        gymWin: pct(ctx.pBoss), gymWinHealed: pct(ctx.pBossHealed), hp: pct(ctx.hpMean), fainted: ctx.fainted,
+        options: options.map(o => ({ ...nodeInfo(o.n), score: o.score != null ? +o.score.toFixed(1) : undefined, win: pct(o.pWin) ?? undefined, toCenter: o.toCenter || undefined })),
+        chose: chosen.id
+      };
+      const list = JSON.parse(localStorage.getItem(ROUTES_KEY) || "[]");
+      list.push(entry);
+      localStorage.setItem(ROUTES_KEY, JSON.stringify(list.slice(-400)));
+    } catch (_) {}
+  }
+
   function pickNodeLearned(b) {
     const nodes = getAccessibleNodes(state.map);
     if (!nodes.length) return null;
@@ -475,6 +504,7 @@
     // Safety first: with a fainted member or a badly hurt team, always take an available Pokemon Center.
     const center = nodes.find(n => n.type === "pokecenter");
     if (center && (ctx.fainted > 0 || ctx.hpMean < OPTIONS.healBelow)) {
+      logRoute(ctx, nodes.map(n => ({ n })), center, "heal rule");
       console.log(`[Pokelike Bot] route -> pokecenter ${center.id} (${ctx.fainted} fainted, HP ${(ctx.hpMean * 100).toFixed(0)}%, gym win ${(ctx.pBoss * 100).toFixed(0)}% -> ${ctx.pBossHealed != null ? (ctx.pBossHealed * 100).toFixed(0) : "?"}% healed)`);
       return center;
     }
@@ -497,6 +527,7 @@
       }
       return { n, ev, s: ev.score + Math.random() * 0.5 };
     }).sort((a, z) => z.s - a.s);
+    logRoute(ctx, rows.map(r => ({ n: r.n, score: r.ev.score, pWin: r.ev.pWin, toCenter: !!r.ev.toCenter })), rows[0].n, "best score");
     console.log(`[Pokelike Bot] route (gym win ${(ctx.pBoss * 100).toFixed(0)}%${ctx.sim ? ` [sim: ${ctx.sim.ours.join(", ")} vs ${ctx.sim.theirs.join(", ")}]` : ""}, HP ${(ctx.hpMean * 100).toFixed(0)}%) -> ` +
       rows.map(r => `${r.n.type} ${r.n.id}: ${r.ev.score.toFixed(1)}${r.ev.pWin != null ? ` win ${(r.ev.pWin * 100).toFixed(0)}%` : ""}${r.ev.toCenter ? " (to center)" : ""}`).join(" | ") + ` => ${rows[0].n.type}`);
     return rows[0].n;
@@ -1183,6 +1214,8 @@
         try { const used = window.__pokelikeBrain?.backfill(withBaseStats(loadFights()), typeMult); if (used) console.log(`[Pokelike Bot] learned from ${used} earlier fight(s)`); } catch (_) {} lastChangeAt = Date.now(); console.log(`[Pokelike Bot] v${VERSION} started`); timer = setTimeout(tick, 200); },
       stop(reason = "disabled") { running = false; removeFightLogger(); clearTimeout(timer); document.getElementById("pokelike-bot-badge")?.remove(); console.log(`[Pokelike Bot] ${reason}`); },
       fights() { return window.__pokelikeBotFights || loadFights(); },
+      routes() { try { return JSON.parse(localStorage.getItem(ROUTES_KEY) || "[]"); } catch (_) { return []; } },
+      clearRoutes() { localStorage.removeItem(ROUTES_KEY); },
       clearFights() { window.__pokelikeBotFights = []; localStorage.removeItem(FIGHTS_KEY); },
       brain() { return window.__pokelikeBrain?.summary(); },
       resetBrain() { window.__pokelikeBrain?.reset(); },

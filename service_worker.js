@@ -35,6 +35,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       if (!tab?.id || !isPokelikeUrl(tab.url)) return sendResponse({ error: "Open pokelike.xyz" });
       const [res] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, world: "MAIN", func: () => JSON.stringify({
         fights: JSON.parse(localStorage.getItem("pokelikeBotFights") || "[]"),
+        routes: JSON.parse(localStorage.getItem("pokelikeBotRoutes") || "[]"),
         brain: window.__pokelikeBrain ? window.__pokelikeBrain.summary() : JSON.parse(localStorage.getItem("pokelikeBotBrain") || "null")
       }) });
       return sendResponse({ ok: true, data: res?.result || "[]" });
