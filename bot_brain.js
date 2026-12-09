@@ -243,23 +243,32 @@
   const BOOSTERS = { sharp_beak: "Flying", charcoal: "Fire", mystic_water: "Water", magnet: "Electric", miracle_seed: "Grass",
     twisted_spoon: "Psychic", soft_sand: "Ground", hard_stone: "Rock", dragon_fang: "Dragon", poison_barb: "Poison", spell_tag: "Ghost",
     silk_scarf: "Normal", metal_coat: "Steel", black_glasses: "Dark", pixie_plate: "Fairy", never_melt_ice: "Ice", black_belt: "Fighting", silver_powder: "Bug" };
+  // Values from the game's own item descriptions. off = damage multiplier, def = how much less damage we take
+  // (1.2 = as if foes hit 1/1.2 as hard), levels = levels gained.
   const HELD = {
-    choice_band: h => (h.special ? { def: 0.9 } : { off: 1.4, def: 0.9 }),
-    choice_specs: h => (h.special ? { off: 1.3 } : {}),
-    metronome: h => ({ off: h.metronomeOff != null ? h.metronomeOff : h.dual ? 1.05 : 1.2 }), // dual types may switch to a weaker move
-    scope_lens: () => ({ off: 1.15 }), wide_lens: () => ({ off: 1.2 }), expert_belt: () => ({ off: 1.3 }), lagging_tail: () => ({ off: 1.3, def: 0.6 }), // +100% damage, but every foe now always hits first (often an extra hit each)
-    quick_claw: () => ({ off: 1.1 }), choice_scarf: () => ({ off: 1.1 }), kings_rock: () => ({ off: 1.15 }), loaded_dice: () => ({ off: 1.08 }),
-    rocky_helmet: () => ({ def: 1.12 }), leftovers: () => ({ def: 1.2 }), assault_vest: () => ({ def: 1.2 }),
-    // Once per battle (the first foe that hits the holder): small next to an item that works on every hit.
-    light_ball: () => ({ def: 1.08 }), red_card: () => ({ def: 1.06 }),
-    // Shell Bell heals on every hit it lands, so it grows with damage output: a fast, hard-hitting carry that
-    // sweeps 2-3 foes heals a big share of its HP each battle (and HP carries over to the next node).
-    // A weak or slow Pokemon gets little from it.
-    shell_bell: h => ({ def: Math.max(1.03, Math.min(1.4, 1 + 0.12 * (1 + (Number(h.carry) || 0)))) }),
-    // Eviolite blocks evolution: good on a Pokemon that can't evolve anyway... which it then doesn't affect. Net: only short-term.
+    choice_band: h => (h.special ? { def: 0.89 } : { off: 1.4, def: 0.89 }), // +40% physical damage, -20% DEF (~half the hits are physical)
+    choice_specs: h => (h.special ? { off: 1.3 } : {}),                      // +30% special damage
+    metronome: h => ({ off: h.metronomeOff != null ? h.metronomeOff : h.dual ? 1.05 : 1.2 }), // dual types switch to their OTHER type, +20%
+    scope_lens: () => ({ off: 1.15 }),   // +30% crit chance (x1.5 crits): about +15% damage
+    wide_lens: () => ({ off: 1.2 }),     // +20% on all moves
+    expert_belt: () => ({ off: 1.3 }),   // +100% on super-effective hits only
+    lagging_tail: () => ({ off: 1.3, def: 0.6 }), // +100% damage, but always moves last: every foe gets a free hit (bad in runs so far)
+    quick_claw: () => ({ off: 1.06, def: 1.06 }), // 50% chance to move first
+    choice_scarf: () => ({ off: 1.12, def: 1.12 }), // +50% Speed: usually moves first, so it often KOs before being hit
+    kings_rock: () => ({ def: 1.15 }),   // 30% flinch on a hit (a foe loses turns)
+    loaded_dice: () => ({ off: 0.98 }),  // 37%: +2 to every stat, else -1 to every stat: about even, but a gamble
+    rocky_helmet: () => ({ off: 1.2 }),  // the attacker loses 12% of its max HP on every hit: extra damage
+    leftovers: () => ({ def: 1.35 }),    // +10% max HP every round: a lot over a 3-foe fight
+    assault_vest: () => ({ def: 1.22 }), // +50% Sp.Def (~half the hits are special)
+    red_card: () => ({ def: 1.12 }),     // -50% damage from super-effective hits only
+    light_ball: () => ({ def: 1.08 }),   // paralyzes the first foe that hits the holder, once per battle
+    // Shell Bell: heals 15% of the damage dealt, so it grows with damage output. A fast, hard-hitting carry
+    // that sweeps 2-3 foes heals a big share of its HP each battle (and HP carries over to the next node).
+    shell_bell: h => ({ def: Math.max(1.03, Math.min(1.45, 1 + 0.14 * (1 + (Number(h.carry) || 0)))) }),
+    // Eviolite: +50% DEF and SP.DEF but stops evolution while held. Nothing on a final form.
     eviolite: h => (h.canEvolve ? { def: 1.45, levels: -3 } : {}),
-    lucky_egg: () => ({ levels: 1.8 }),
-    amulet_coin: () => ({})
+    lucky_egg: () => ({ levels: 2 }),    // 30% chance of +1 level per battle, about 2 levels a map
+    amulet_coin: () => ({})              // money only
   };
   const USABLE = new Set(["sacred_ash", "rare_candy", "moon_stone", "tm_normal"]);
   function heldEffect(id, h) {
