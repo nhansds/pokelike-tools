@@ -482,34 +482,60 @@
       return null;
     }
 
-    // Usable-item pop-up (TM, Rare Candy, Moon Stone, Sacred Ash): title in .equip-item-name, one row per
-    // Pokemon ("Name LvN ..."), plus CANCEL. Picks the Pokemon the brain says benefits most. Works on any screen.
-    function handleUsableModal() {
-      const titles = [...document.querySelectorAll(".equip-item-name")].filter(visible);
+    // Item pop-ups (title in .equip-item-name, one row per Pokemon, plus a cancel/close button):
+    // - usable items (TM, Rare Candy, Moon Stone, Sacred Ash): use it on the Pokemon that gains most;
+    // - held items ("give this item to..."): equip it on the Pokemon that gains most, or keep it in the bag.
+    // Works on any screen. Returns null when no such pop-up is open.
+    const CLOSE_RE = /^\s*(cancel|close|keep( in bag)?|back|later|not now|skip|no|×|✕|x)\s*$/i;
+    let modalStuckSince = 0;
+    function handleItemModal() {
       const b = window.__pokelikeBrain;
-      let title = null, id = null;
-      for (const t of titles) { const i = itemIdByName(norm(t.innerText)); if (i && b?.isUsable(i)) { title = t; id = i; break; } }
-      if (!title) return null;
+      if (!b) return null;
+      const title = [...document.querySelectorAll(".equip-item-name")].filter(visible)[0];
+      if (!title) { modalStuckSince = 0; return null; }
       const scope = title.closest("[class*='modal'],[class*='overlay'],[id*='modal']") || title.parentElement?.parentElement?.parentElement || document.body;
-      const cancel = [...scope.querySelectorAll("button,div,span")].filter(visible).find(e => /^\s*cancel\s*$/i.test(e.innerText));
+      if (/discard/i.test(scope.id || "")) return "bag full: choose what to discard";
+      const name = norm(title.innerText);
+      const id = itemIdByName(name) || "unknown_held";
+      const usable = b.isUsable(id);
+      const closeBtn = [...scope.querySelectorAll("button,[role=button],span,div")].filter(visible).find(e => CLOSE_RE.test(e.innerText || e.getAttribute("aria-label") || ""));
       const rows = holderRows();
       const r = b.scoreItem(id, rows, itemContext());
       const target = r.holder != null ? rows[r.holder] : null;
-      if (!target || r.score <= 0) {
-        if (cancel) { lastActionAt = Date.now(); clickEl(cancel); return `${id} pop-up: nobody benefits, cancelled`; }
-        return `${id} pop-up open, waiting for you`;
+      const worth = usable ? r.score > 0 : r.score > 0.5;
+      const verb = usable ? "use" : "equip";
+      if (!target || !worth) {
+        if (closeBtn) { lastActionAt = Date.now(); clickEl(closeBtn); console.log(`[Pokelike Bot] ${name}: nobody gains enough, closed (value ${r.score.toFixed(1)})`); return `${name}: kept / cancelled`; }
+        return `${name} pop-up: nothing worth doing, waiting for you`;
       }
+      // Find the target's row: the smallest element with its name, then climb to the block that holds a button.
       const nm = String(target.name).toLowerCase();
-      const hasRow = e => { const t = norm(e.innerText).toLowerCase(); return t.includes(nm) && /lv\s*\d+/.test(t); };
-      const leaves = [...scope.querySelectorAll("*")].filter(visible).filter(e => hasRow(e) && ![...e.children].some(hasRow));
-      if (!leaves.length) return `${id} pop-up open, can't find the row for ${target.name}`;
-      const row = leaves[0];
-      const btn = [...row.querySelectorAll("button")].find(visible) || row.closest("button");
-      const pointer = [row, ...row.querySelectorAll("*")].find(e => getComputedStyle(e).cursor === "pointer");
+      const others = rows.filter(h => h.idx !== target.idx).map(h => String(h.name).toLowerCase());
+      const hasName = e => norm(e.innerText).toLowerCase().includes(nm);
+      const leaf = [...scope.querySelectorAll("*")].filter(visible).filter(e => hasName(e) && ![...e.children].some(hasName))[0];
+      let click = null;
+      for (let el = leaf; el && el !== scope.parentElement; el = el.parentElement) {
+        const t = norm(el.innerText).toLowerCase();
+        if (others.some(o => o !== nm && t.includes(o))) break; // climbed past this Pokemon's row
+        const btn = [...el.querySelectorAll("button")].filter(visible).find(x => !CLOSE_RE.test(x.innerText));
+        if (btn) { click = btn; break; }
+        if (getComputedStyle(el).cursor === "pointer") { click = el; break; }
+      }
+      if (!click) {
+        if (!modalStuckSince) modalStuckSince = Date.now();
+        if (Date.now() - modalStuckSince > 5000) {
+          console.log("[Pokelike Bot] item pop-up: can't find the row for " + target.name + ". Send this to Claude:\n" + scope.outerHTML.slice(0, 3000));
+          modalStuckSince = Date.now() + 60000;
+        }
+        return `${name} pop-up: can't find the row for ${target.name}`;
+      }
+      if (/holding/i.test(click.innerText || "")) {
+        if (closeBtn) { lastActionAt = Date.now(); clickEl(closeBtn); return `${name}: already on ${target.name}`; }
+      }
       lastActionAt = Date.now();
-      clickEl(btn || pointer || row);
-      console.log(`[Pokelike Bot] use ${id} -> ${target.name} Lv${target.level} (value ${r.score.toFixed(1)})`);
-      return `using ${id} on ${target.name}`;
+      clickEl(click);
+      console.log(`[Pokelike Bot] ${verb} ${name} -> ${target.name} Lv${target.level} (value ${r.score.toFixed(1)})`);
+      return `${verb} ${name} on ${target.name}`;
     }
 
     // Catch screen: catch the Pokemon that helps the run most. Free while the team has room (< 6);
@@ -586,7 +612,7 @@
       if (localStorage.getItem(ITEM_AUTO_KEY) === "0" || !b) return null;
       const bag = state.items || [];
       if (!bag.length) return null;
-      if ([...document.querySelectorAll("#item-equip-modal, .item-equip-overlay")].some(visible)) return "pop-up open, waiting";
+      if ([...document.querySelectorAll("#item-equip-modal, .item-equip-overlay, .equip-item-name")].some(visible)) return "pop-up open, waiting";
       const rows = holderRows(), ctx = itemContext();
       for (let i = 0; i < bag.length; i++) {
         const it = bag[i];
@@ -665,7 +691,7 @@
       if (!hasState && screen !== "starter-screen") { note = "no run yet"; return badge(`Bot on - ${note}`); }
 
       if (hasState && Date.now() - lastActionAt >= 600) {
-        const tmNote = handleUsableModal();
+        const tmNote = handleItemModal();
         if (tmNote) { note = tmNote; return badge(`Bot on (v${VERSION}) - ${note}`); }
       }
       if (screen === "item-screen" && hasState) { note = handleItemScreen(); return badge(`Bot on (v${VERSION}) - ${note}`); }
