@@ -787,11 +787,23 @@
   // fainted, at an estimated 88%), so their loss chance is counted ~2.5x. A strong, healthy team still takes
   // them: a win adds the legendary to the team (see planRoute).
   const LEGENDARY_POW = 2.5;
+  // Cap on a fight's win chance from the simulation. With real foe stats (gyms, trainers' species, Silver)
+  // the simulation is trusted fully. With guessed stats (wild Pokemon) it only vetoes: when it says we lose,
+  // e.g. a lone Pokemon at 8% HP, the fight is no longer "safe" whatever the averaged model says.
+  function fightCap(foes) {
+    if (!foes || !foes.length) return null;
+    if (foes[0] && foes[0].baseStats) { const sim = simulateGym(foes, false); return sim ? sim.p : null; }
+    // Guessed foes: play it out once in the order we'd use (simOnce fills in typical stats).
+    const best = bestOrder(foes, false);
+    const sim = best && best.order ? simOnce(foes, false, best.order) : null;
+    if (!sim) return null;
+    return sim.won ? null : Math.min(1, sim.p + 0.25);
+  }
   function nodeFightEstimate(n, b) {
     let foes = null, fightX = null, pCap = null;
     try { foes = nodeFoes(n.type === "question" ? { ...n, type: "trainer" } : n, b); } catch (_) {}
     fightX = foesFight(foes, n.type === "silver");
-    try { if (foes && foes[0] && foes[0].baseStats) { const sim = simulateGym(foes, false); if (sim) pCap = sim.p; } } catch (_) {}
+    try { pCap = fightCap(foes); } catch (_) {}
     return { fightX, pCap };
   }
 
@@ -859,6 +871,9 @@
       // A held item is worth about half a move tier for its holder (more if someone holds nothing yet).
       if (n.type === "item") a.tiers += (freeHolders > a.items ? 0.5 : 0.15) * 2 / (alive + 1), a.items++;
       if (ctx.teamRoom > 0 && a.members < ctx.teamRoom) a.members += e.dTeam || 0;
+      // Later gyms (and Silver) bring bigger teams: a small team falls behind even when this gym looks safe.
+      // Aim for about two members more than our badge count; each catch short of that is worth ~6% of a badge.
+      if (n.type === "catch" && ctx.teamRoom > 0 && (ctx.teamSize || 1) + acc.members < Math.min(6, 2 + (state.badges || 0))) a.bias += 0.06 * P.death;
       a.bias += n.type === "trade" ? -0.5 : 0; // the Wonder Trade is declined, so the node is a free step
       // A beaten legendary joins the team: a new member far stronger than a normal catch (worth about
       // two move tiers on top). Only counted on paths where we win the fight (surv already holds the risk).
@@ -969,7 +984,7 @@
         try { foes = nodeFoes(n.type === "question" ? { ...n, type: "trainer" } : n, b); } catch (_) {}
         fightX = foesFight(foes, n.type === "silver");
         // Only simulate when we know the foes' real stats (gyms); guessed stats made easy fights look like coin flips.
-        try { if (foes && foes[0] && foes[0].baseStats) { const sim = simulateGym(foes, false); if (sim) pCap = sim.p; } } catch (_) {}
+        try { pCap = fightCap(foes); } catch (_) {}
         if (n.type === "legendary") pCap = Math.pow(Math.min(pCap != null ? pCap : 1, fightX ? b.predictWin(fightX) : 0.9), LEGENDARY_POW);
       }
       const ev = b.evaluate({ type: n.type, fightX, pCap }, ctx);
