@@ -52,6 +52,42 @@ A small Chrome extension for [pokelike.xyz](https://pokelike.xyz/) that adds a f
    - reselect the same starter,
    - stop when a shiny starter is detected.
 
+## Play bot (experimental)
+
+Tick **Play bot** in the popup. It picks the starter (Bulbasaur by default), walks the map, takes the
+move-tier TM when it helps, declines Wonder Trades, clicks **Play Again** after a defeat, clicks **Next Map** after each badge, and stops at the badge target (all 8 by default).
+It also **chooses catches**: it scores each wild Pokémon on final-evolution stats, type coverage and
+resistances against all remaining gyms of the region (nearer gyms count more), and new types for the team,
+then catches the best one (free while the team has fewer than 6). With a full team it flees.
+It also **chooses items**: each offered item is valued by what it adds to the Pokémon that gains most
+(type boosters on matching attackers, Choice Band only on physical ones, Moon Stone / Rare Candy / TM as
+levels or move upgrades), and it skips when nothing is worth it. Held items in the bag are equipped on
+the best holder and usable items are used right away (Sacred Ash is kept until someone faints).
+Item, TM and Move Tutor choices plan around **the next gym's real team** (the game's own gym leader data):
+each Pokémon's strength against it counts its move (power, STAB, type effectiveness, attack stat), its
+level against the gym's levels, and how hard the gym's types hit it back. `__pokelikeBot.plan()` shows it.
+Before every fight node it **picks the lead** (with the game's own swap-lead action): the healthy
+Pokémon that does best against that fight's foes (the gym's real team, a trainer's types, or a wild
+Pokémon of that level). Route predictions assume that lead. The console logs each swap.
+Team-swap choices are left to you for now. It refuses to run in ranked mode or Soul Link.
+
+**It learns from its own games** (stored in this browser's `localStorage` on pokelike.xyz; the bot itself never uploads it):
+
+- a fight model that learns how much level, move power, type matchup and HP decide wins;
+- what each map node type really gives (levels, move upgrades, HP, how often a run ended there);
+- how much stronger a move gets per tier;
+- which caught types and taken items show up in runs that earn badges.
+
+Route choices weigh levels against move upgrades through that model, push for XP while the gym looks hard,
+and prefer safety once it looks easy. The console logs every route choice with its scores.
+
+Console helpers on pokelike.xyz: `__pokelikeBot.brain()` (what it learned), `__pokelikeBot.resetBrain()`,
+`__pokelikeBot.fights()`. The popup's **Copy fight log + learning** button copies both as JSON.
+
+Settings (`localStorage` keys): `pokelikeBotStarter` (starter name), `pokelikeBotTargetBadges` (default 8; set e.g. `"1"` to stop after the first badge),
+`pokelikeBotLearning` = `"0"` for fixed rules, `pokelikeBotAutoRestart` = `"0"` to start runs yourself,
+`pokelikeBotAutoCatch` = `"0"` to choose catches yourself, `pokelikeBotAutoItems` = `"0"` to choose and use items yourself.
+
 ## Updating the extension manually
 
 1. Download the latest version.
