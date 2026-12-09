@@ -386,7 +386,7 @@
       // A legendary fight (e.g. Mewtwo): one Pokemon with ~600 base stats, a few levels above the map's
       // wild Pokemon. Losing it ends the run like any other fight. Its species is unknown, so no types.
       const lvl = enemyLevelFor(n) || Math.round(((state.team || []).reduce((s, m) => s + (m.level || 5), 0) / Math.max(1, (state.team || []).length)) * 0.7);
-      return [{ types: [], level: lvl + 3, baseStats: { hp: 100, atk: 110, def: 95, speed: 105, special: 120, spdef: 95 }, name: "legendary" }];
+      return [{ types: [], level: lvl + 3, baseStats: { hp: 100, atk: 110, def: 90, speed: 115, special: 135, spdef: 90 }, name: "legendary" }];
     }
     if (n.type === "trainer" || n.type === "battle") {
       const lvl = enemyLevelFor(n);
@@ -723,7 +723,10 @@
 
   // Careful win chance for a fight node with the team as it is now: the learned model, capped by the fight
   // simulation when the foes' stats are known. A "?" is planned as a possible trainer.
-  const LEGENDARY_CAP = 0.75; // most we trust a win against a legendary
+  // Legendaries hit far harder than their stats suggest (a Lv47 Mewtwo wiped a Lv48-72 team with its lead
+  // fainted, at an estimated 88%), so their loss chance is counted ~2.5x. A strong, healthy team still takes
+  // them: a win adds the legendary to the team (see planRoute).
+  const LEGENDARY_POW = 2.5;
   function nodeFightEstimate(n, b) {
     let foes = null, fightX = null, pCap = null;
     try { foes = nodeFoes(n.type === "question" ? { ...n, type: "trainer" } : n, b); } catch (_) {}
@@ -757,9 +760,7 @@
       if (!(n.id in fightCache)) {
         const { fightX, pCap } = nodeFightEstimate(n, b);
         let p = Math.min(fightX ? b.predictWin(fightX) : 0.95, pCap != null ? pCap : 1);
-        // Legendaries hit far harder than their stats suggest (a Lv47 Mewtwo wiped a Lv48-72 team), and the
-        // species is unknown in advance: never count on better than 3 in 4.
-        if (n.type === "legendary") p = Math.min(p, LEGENDARY_CAP);
+        if (n.type === "legendary") p = Math.pow(p, LEGENDARY_POW);
         fightCache[n.id] = p;
       }
       return fightCache[n.id];
@@ -799,6 +800,9 @@
       if (n.type === "item") a.tiers += (freeHolders > a.items ? 0.5 : 0.15) * 2 / (alive + 1), a.items++;
       if (ctx.teamRoom > 0 && a.members < ctx.teamRoom) a.members += e.dTeam || 0;
       a.bias += n.type === "trade" ? -0.5 : 0; // the Wonder Trade is declined, so the node is a free step
+      // A beaten legendary joins the team: a new member far stronger than a normal catch (worth about
+      // two move tiers on top). Only counted on paths where we win the fight (surv already holds the risk).
+      if (n.type === "legendary") { a.members += 1; a.tiers += 2 * 2 / (alive + 1); }
       let best = null;
       for (const k of kids[id] || []) {
         const r = walk(k, a, firstFainted);
@@ -906,7 +910,7 @@
         fightX = foesFight(foes, false);
         // Only simulate when we know the foes' real stats (gyms); guessed stats made easy fights look like coin flips.
         try { if (foes && foes[0] && foes[0].baseStats) { const sim = simulateGym(foes, false); if (sim) pCap = sim.p; } } catch (_) {}
-        if (n.type === "legendary") pCap = Math.min(pCap != null ? pCap : 1, LEGENDARY_CAP);
+        if (n.type === "legendary") pCap = Math.pow(Math.min(pCap != null ? pCap : 1, fightX ? b.predictWin(fightX) : 0.9), LEGENDARY_POW);
       }
       const ev = b.evaluate({ type: n.type, fightX, pCap }, ctx);
       // Look ahead: levels the best path after this node can still give (discounted: not certain, and risky).
