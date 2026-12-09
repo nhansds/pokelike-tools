@@ -489,6 +489,30 @@
     // - usable items (TM, Rare Candy, Moon Stone, Sacred Ash): use it on the Pokemon that gains most;
     // - held items ("give this item to..."): equip it on the Pokemon that gains most, or keep it in the bag.
     // Works on any screen. Returns null when no such pop-up is open.
+    // Move Tutor pop-up: one "-> NEW MOVE" button per Pokemon that can still upgrade (data-tutor = team slot),
+    // "Already mastered!" for the rest, and #btn-skip-tutor. Teach the Pokemon that gains most.
+    function handleMoveTutor() {
+      const btns = [...document.querySelectorAll("button[data-tutor]")].filter(visible);
+      const skip = document.getElementById("btn-skip-tutor");
+      if (!btns.length && !(skip && visible(skip))) return null;
+      const b = window.__pokelikeBrain;
+      if (!b) return "Move Tutor: waiting for you";
+      const rows = holderRows();
+      const offered = new Set(btns.map(x => Number(x.dataset.tutor)));
+      const usable = rows.filter(h => offered.has(h.idx)).map(h => ({ ...h, canTm: true }));
+      const r = usable.length ? b.scoreItem("tm_normal", usable, itemContext()) : { score: 0, holder: null };
+      lastActionAt = Date.now();
+      if (r.holder == null || r.score <= 0) {
+        if (skip) { clickEl(skip); return "Move Tutor: nobody can upgrade, skipped"; }
+        return "Move Tutor: waiting for you";
+      }
+      const btn = btns.find(x => Number(x.dataset.tutor) === r.holder);
+      clickEl(btn);
+      const h = rows[r.holder];
+      console.log(`[Pokelike Bot] Move Tutor -> ${h.name} Lv${h.level} ${norm(btn.innerText)} (value ${r.score.toFixed(1)}; offered: ${usable.map(u => u.name).join(", ")})`);
+      return `Move Tutor: taught ${h.name} ${norm(btn.innerText).replace(/^→\s*/, "")}`;
+    }
+
     const CLOSE_RE = /^\s*(cancel|close|keep( in bag)?|back|later|not now|skip|no|×|✕|x)\s*$/i;
     let modalStuckSince = 0;
     function handleItemModal() {
@@ -499,7 +523,15 @@
       const scope = title.closest("[class*='modal'],[class*='overlay'],[id*='modal']") || title.parentElement?.parentElement?.parentElement || document.body;
       if (/discard/i.test(scope.id || "")) return "bag full: choose what to discard";
       const name = norm(title.innerText);
-      const id = itemIdByName(name) || "unknown_held";
+      const id = itemIdByName(name);
+      if (!id) {
+        if (!modalStuckSince) modalStuckSince = Date.now();
+        if (Date.now() - modalStuckSince > 5000) {
+          console.log(`[Pokelike Bot] unknown pop-up "${name}". Send this to Claude:\n` + scope.outerHTML.slice(0, 3000));
+          modalStuckSince = Date.now() + 60000;
+        }
+        return `pop-up "${name}": not known yet, waiting for you`;
+      }
       const usable = b.isUsable(id);
       const closeBtn = [...scope.querySelectorAll("button,[role=button],span,div")].filter(visible).find(e => CLOSE_RE.test(e.innerText || e.getAttribute("aria-label") || ""));
       const rows = holderRows();
@@ -701,7 +733,7 @@
       if (!hasState && screen !== "starter-screen") { note = "no run yet"; return badge(`Bot on - ${note}`); }
 
       if (hasState && Date.now() - lastActionAt >= 600) {
-        const tmNote = handleItemModal();
+        const tmNote = handleMoveTutor() || handleItemModal();
         if (tmNote) { note = tmNote; return badge(`Bot on (v${VERSION}) - ${note}`); }
       }
       if (screen === "item-screen" && hasState) { note = handleItemScreen(); return badge(`Bot on (v${VERSION}) - ${note}`); }
@@ -714,6 +746,10 @@
       if (idleFor > stuckLimit) return learn(screen);
 
       if (screen === "map-screen") {
+        // A pop-up (item, Move Tutor...) is open over the map: never click map nodes behind it.
+        if ([...document.querySelectorAll("#item-equip-modal, .item-equip-overlay, .equip-item-name")].some(visible)) {
+          note = "pop-up open"; return badge(`Bot on (v${VERSION}) - ${note}`);
+        }
         const bagNote = manageBag();
         if (bagNote) { note = bagNote; return badge(`Bot on (v${VERSION}) - ${note}`); }
         const node = pickNode();
