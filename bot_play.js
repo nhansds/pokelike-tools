@@ -1191,8 +1191,9 @@
   // ---- Wonder Trade ----
   // The game: pick a team member, then see 3 mystery offers at that member's level + 3 (one type shown each,
   // never the species). The offer keeps the traded member's held item and move tier, and can decline for free.
-  // The bot plays it fair: it only uses what the screen shows (the type), and values an offer of type T as
-  // the average over every species that could be behind it, scored like a catch.
+  // Before an offer is rolled, the bot values an offer of type T as
+  // the average over every species that could be behind it, scored like a catch. On the offers screen it
+  // peeks at the stored offers and scores the real species.
   function tradePool() {
     let maxId = 0;
     try { maxId = Number(getCatchGenRange()?.maxGenId) || 0; } catch (_) {}
@@ -1251,6 +1252,17 @@
     }
     if (!vals.length) return { v: -9, n: 0 };
     return { v: vals.reduce((a, x) => a + x, 0) / vals.length, n: vals.length };
+  }
+  function speciesValue(i, speciesId, level, types) {
+    const b = window.__pokelikeBrain, team = tradeTeamRows();
+    if (!b || !team[i]) return -9;
+    const { gyms, next } = gymsAndNext();
+    const rest = team.filter((_, k) => k !== i);
+    let fid = speciesId;
+    try { if (typeof resolveEvoForLevel === "function") { const f = resolveEvoForLevel(speciesId, level); if (typeof f === "number") fid = f; } } catch (_) {}
+    const e = window.__POKEDEX__?.[fid];
+    const card = { name: e?.name || "", types: (e && e.types) || types || [], bst: finalBst(speciesId), carry: carryScore({ id: fid, name: e?.name || "", baseStats: statsOf(fid) }) };
+    return b.scoreCatch(card, rest.length ? rest : [{ types: [] }], gyms, next, typeMult).score;
   }
   const TRADE_LEVEL_BONUS = 0.3; // 3 free levels for that slot (and its held item comes along)
   const TRADE_MARGIN = 0.4;      // only trade for a clear upgrade: a random Pokemon is a gamble
@@ -1631,19 +1643,26 @@
         if (saved) for (const [k, v] of Object.entries(saved)) if (k !== "nodeId" && Number.isInteger(v) && v >= 0 && v < team.length) { i = v; break; }
         if (i < 0 || !team[i]) return decline("unknown member");
         const keep = keepValue(i);
-        const rows = offerCards.map(el => {
+        // Peek: the rolled offers are stored in savedTrade (the one array field), in the same order as the cards.
+        const offers = saved ? Object.values(saved).find(v => Array.isArray(v)) || [] : [];
+        const rows = offerCards.map((el, k) => {
           const tEl = el.querySelector(".trade-mystery-type");
           const type = cap(norm(tEl ? tEl.innerText : "").split(/\s+/)[0] || "");
           const level = Number((norm(el.innerText).match(/(\d+)/) || [])[1]) || 0;
+          const o = offers[k];
+          if (o && o.speciesId) {
+            const v = speciesValue(i, o.speciesId, o.level || level, o.types);
+            return { el, type, level, v: v + TRADE_LEVEL_BONUS, n: 1, name: o.name + (o.isShiny ? " *" : "") };
+          }
           const ov = offerValue(i, type || null);
           return { el, type, level, v: ov.v + TRADE_LEVEL_BONUS, n: ov.n };
         }).sort((a, b) => b.v - a.v);
         const best = rows[0];
         console.log(`[Pokelike Bot] wonder trade offers for ${team[i].name} (keep ${keep.toFixed(2)}) -> ` +
-          rows.map(r => `${r.type || "?"} Lv${r.level} ${r.v.toFixed(2)} (${r.n} species)`).join(" | "));
-        if (best.v - keep < TRADE_MARGIN / 2) return decline(`best offer ${best.type} ${best.v.toFixed(2)} vs keep ${keep.toFixed(2)}`);
+          rows.map(r => `${r.name || r.type || "?"} Lv${r.level} ${r.v.toFixed(2)}${r.name ? "" : ` (${r.n} species)`}`).join(" | "));
+        if (best.v - keep < TRADE_MARGIN / 2) return decline(`best offer ${best.name || best.type} ${best.v.toFixed(2)} vs keep ${keep.toFixed(2)}`);
         tradeClickedAt = Date.now(); lastActionAt = Date.now(); clickEl(best.el);
-        return `wonder trade: ${team[i].name} -> mystery ${best.type} Lv${best.level}`;
+        return `wonder trade: ${team[i].name} -> ${best.name || "mystery " + best.type} Lv${best.level}`;
       }
       // Step 1: pick the member to offer (or decline). Expected gain of a best-of-3 pick ~ mean + 0.3.
       const list = document.getElementById("trade-team-list") || document.querySelector("#trade-screen ul");
