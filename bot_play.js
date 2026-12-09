@@ -14,6 +14,7 @@
     defaultTargetBadges: 1
   };
 
+  const PLAY_AGAIN_RE = /play again|try again|retry|new run|restart/i;
   const AUTO_KEY = "pokelikeBotAutoRestart"; // set to "0" to stop the bot from starting new runs itself
   const NEW_RUN_RE = /new (run|game|adventure)|start (run|game|adventure)|^\s*(play|start|begin|adventure|story)\b/i;
   const AVOID_TITLE_RE = /continue|ranked|endless|weekly|challenge|daily|soul|spire|pokechain|advent|league|tower|monotype|settings|patch|credits|account|sign|login|pokedex|hall|shop|profile|achiev/i;
@@ -83,6 +84,12 @@
     const parts = [el.innerText, el.getAttribute("alt"), el.getAttribute("title"), el.getAttribute("aria-label"), el.getAttribute("src")];
     el.querySelectorAll("img,[alt],[title],[aria-label]").forEach(c => parts.push(c.getAttribute("alt"), c.getAttribute("title"), c.getAttribute("aria-label"), c.getAttribute("src")));
     return norm(parts.filter(Boolean).join(" "));
+  }
+
+  // Any visible clickable on the page (pop-ups included) whose text or id matches; topmost first.
+  function findButtonAnywhere(re) {
+    const hits = clickablesIn(document.body).filter(el => re.test(norm(el.innerText)) || re.test(el.id));
+    return hits.sort((a, b) => Number(getComputedStyle(b).zIndex || 0) - Number(getComputedStyle(a).zIndex || 0))[0] || null;
   }
 
   function describe(el) {
@@ -352,8 +359,8 @@
       } else if (screen === "gameover-screen") {
         // Run ended: press Continue, then wait on the title/starter screens for the next run.
         const items = clickablesIn(document.getElementById(screen));
-        const cont = findContinueAnywhere() || items.find(el => /continue/i.test(norm(el.innerText)) || /continue/i.test(el.id)) || items.find(el => NEXT_BTN_RE.test(norm(el.innerText)));
-        if (cont) { lastActionAt = Date.now(); clickEl(cont); note = "run ended: continue"; }
+        const cont = findButtonAnywhere(PLAY_AGAIN_RE) || findContinueAnywhere() || items.find(el => /continue/i.test(norm(el.innerText)) || /continue/i.test(el.id)) || items.find(el => NEXT_BTN_RE.test(norm(el.innerText)));
+        if (cont) { lastActionAt = Date.now(); clickEl(cont); note = `run ended: ${norm(cont.innerText).slice(0, 20) || "continue"}`; }
         else if (idleFor > 3000) return learn(screen);
         else note = "run ended: looking for continue";
       } else if (screen === "swap-screen") {
