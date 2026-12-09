@@ -147,8 +147,14 @@
       try { mv = getMoveForPokemon(m); } catch (_) {}
       let canEvolve = false;
       try { canEvolve = typeof canEverEvolve === "function" ? !!canEverEvolve(m) : false; } catch (_) {}
+      // What Metronome really does for this Pokemon: the move it would switch to, against the move it uses now.
+      let metronomeOff = null;
+      try {
+        const withM = moveHolding(m, { id: "metronome" });
+        if (mv && withM && Number(mv.power) > 0) metronomeOff = 1.2 * Number(withM.power || 0) / Number(mv.power);
+      } catch (_) {}
       return {
-        idx, lead: idx === leadIdx, name: m.nickname || m.name, level: m.level || 5, types: m.types || [],
+        metronomeOff, idx, lead: idx === leadIdx, name: m.nickname || m.name, level: m.level || 5, types: m.types || [],
         moveType: mv?.type || (m.types || [])[0], special: !!mv?.isSpecial, dual: (m.types || []).length > 1,
         canEvolve, canTm: m.currentHp > 0 && tierOf(m) < 2, heldId: m.heldItem?.id || null,
         fainted: !(m.currentHp > 0), hpFrac: m.maxHp ? Math.max(0, m.currentHp) / m.maxHp : 1,
@@ -777,7 +783,7 @@
       // A held item is worth about half a move tier for its holder (more if someone holds nothing yet).
       if (n.type === "item") a.tiers += (freeHolders > a.items ? 0.5 : 0.15) * 2 / (alive + 1), a.items++;
       if (ctx.teamRoom > 0 && a.members < ctx.teamRoom) a.members += e.dTeam || 0;
-      a.bias += n.type === "trade" ? -40 : 0;
+      a.bias += n.type === "trade" ? -0.5 : 0; // the Wonder Trade is declined, so the node is a free step
       let best = null;
       for (const k of kids[id] || []) {
         const r = walk(k, a, firstFainted);
@@ -1061,7 +1067,7 @@
         // Move Tutor = a guaranteed move upgrade (TM), so it beats a wild battle while a Pokemon can still improve.
         case "move_tutor": return hurt ? 10 : tmWouldHelp() ? (lowestTier() < 1 ? 64 : 58) : 12;
         case "boss": return 70;
-        case "trade": return -40; // Wonder Trade: always avoided
+        case "trade": return -0.5; // Wonder Trade: declined, so a free step
         default: return 5;
       }
     };
