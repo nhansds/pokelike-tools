@@ -223,11 +223,12 @@
   function scoreItem(id, holders, ctx) {
     const pBoss = ctx && ctx.pBoss != null ? ctx.pBoss : 0.5;
     const points = DEATH * (pBoss <= 0.5 ? 0.25 : Math.max(pBoss * (1 - pBoss), 0.05));
-    const weight = h => (h.lead ? 1 : 0.4);
+    // Caller may pass a gym-aware weight per Pokemon; otherwise the lead counts fully and the rest a bit.
+    const weight = h => (h.weight != null ? h.weight : h.lead ? 1 : 0.4);
     let best = { score: -Infinity, holder: null, usable: USABLE.has(id) };
     for (const h of holders) {
       let e;
-      if (id === "tm_normal") e = h.canTm ? { tiers: 1 } : null;
+      if (id === "tm_normal") e = h.canTm ? { tiers: h.tmTiers != null ? h.tmTiers : 1 } : null;
       else if (id === "rare_candy") e = { levels: 3 };
       else if (id === "moon_stone") e = h.canEvolve ? { levels: 4 } : null;
       else if (id === "sacred_ash") e = h.fainted ? { levels: 4 } : { def: 1 + 0.3 * (1 - (h.hpFrac == null ? 1 : h.hpFrac)) };

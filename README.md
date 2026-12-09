@@ -63,6 +63,9 @@ It also **chooses items**: each offered item is valued by what it adds to the Po
 (type boosters on matching attackers, Choice Band only on physical ones, Moon Stone / Rare Candy / TM as
 levels or move upgrades), and it skips when nothing is worth it. Held items in the bag are equipped on
 the best holder and usable items are used right away (Sacred Ash is kept until someone faints).
+Item, TM and Move Tutor choices plan around **the next gym's real team** (the game's own gym leader data):
+each Pokémon's strength against it counts its move (power, STAB, type effectiveness, attack stat), its
+level against the gym's levels, and how hard the gym's types hit it back. `__pokelikeBot.plan()` shows it.
 Team-swap choices are left to you for now. It refuses to run in ranked mode or Soul Link.
 
 **It learns from its own games** (stored in this browser's `localStorage` on pokelike.xyz; the bot itself never uploads it):

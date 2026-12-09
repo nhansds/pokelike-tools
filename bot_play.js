@@ -140,6 +140,8 @@
   function holderRows() {
     const team = (state.team || []).filter(Boolean);
     const leadIdx = team.findIndex(m => m.currentHp > 0);
+    let plan = null;
+    try { plan = gymPlan(); } catch (_) {}
     return team.map((m, idx) => {
       let mv = null;
       try { mv = getMoveForPokemon(m); } catch (_) {}
@@ -149,7 +151,8 @@
         idx, lead: idx === leadIdx, name: m.nickname || m.name, level: m.level || 5, types: m.types || [],
         moveType: mv?.type || (m.types || [])[0], special: !!mv?.isSpecial, dual: (m.types || []).length > 1,
         canEvolve, canTm: m.currentHp > 0 && tierOf(m) < 2, heldId: m.heldItem?.id || null,
-        fainted: !(m.currentHp > 0), hpFrac: m.maxHp ? Math.max(0, m.currentHp) / m.maxHp : 1
+        fainted: !(m.currentHp > 0), hpFrac: m.maxHp ? Math.max(0, m.currentHp) / m.maxHp : 1,
+        weight: plan ? plan.rows[idx].weight : undefined, tmTiers: plan ? plan.rows[idx].tmTiers : undefined
       };
     });
   }
@@ -230,7 +233,17 @@
     const team = (state.team || []).filter(Boolean);
     const alive = team.filter(m => m.currentHp > 0);
     const boss = bossNode();
-    const bossX = boss ? guessFight([], enemyLevelFor(boss), b.foesFor("boss"), true) : null;
+    let bossX = null;
+    if (boss) {
+      const gym = nextGym();
+      if (gym && gym.team.length) {
+        // The gym's real team and types; levels scaled to what the game says this boss node is.
+        const top = Math.max(...gym.team.map(f => f.level || 1));
+        const scale = (enemyLevelFor(boss) || top) / top;
+        const enemy = gym.team.map(f => ({ level: Math.max(1, Math.round((f.level || top) * scale)), types: f.types, hpFrac: 1, move: null }));
+        bossX = window.__pokelikeBrain.features({ mine: teamRows(), enemy, boss: true }, typeMult);
+      } else bossX = guessFight([], enemyLevelFor(boss), b.foesFor("boss"), true);
+    }
     return {
       avgLevel: alive.length ? alive.reduce((s, m) => s + m.level, 0) / alive.length : 5,
       hpMean: team.length ? team.reduce((s, m) => s + (m.maxHp ? Math.max(0, m.currentHp) / m.maxHp : 1), 0) / team.length : 1,
@@ -270,6 +283,65 @@
       return (Array.isArray(list) ? list : []).map(g => ({ type: g.type, team: (g.team || []).map(m => ({ types: m.types || [], level: m.level })) }));
     } catch (_) { return []; }
   }
+  // The gym leader at the end of the current map (null in modes whose gym list we can't read).
+  function nextGym() {
+    const gyms = gymList();
+    if (!gyms.length) return null;
+    return gyms[Math.min(Math.max(state.currentMap || 0, 0), gyms.length - 1)] || null;
+  }
+  // Damage of a move against the next gym's team (average over its Pokemon): power x STAB x type effectiveness
+  // x the attacking stat. Without gym data: neutral targets.
+  function moveVsGym(m, mv, gym) {
+    if (!mv || !(Number(mv.power) > 0)) return 0.05;
+    const stats = m.baseStats || {};
+    const stat = (mv.isSpecial ? stats.special : stats.atk) || stats.atk || stats.special || 60;
+    const stab = (m.types || []).includes(mv.type) ? 1.5 : 1;
+    const foes = gym && gym.team.length ? gym.team : [{ types: [] }];
+    const eff = foes.reduce((s, f) => s + (f.types || []).reduce((a, d) => a * typeMult(mv.type, d), 1), 0) / foes.length;
+    return Number(mv.power) * stab * eff * (stat / 60);
+  }
+  // The move this Pokemon would have one tier up (the game's own move picker), or null.
+  function nextTierMove(m) {
+    try {
+      if (typeof getBestMove !== "function") return null;
+      return getBestMove(m.types || ["Normal"], m.baseStats, m.speciesId, tierOf(m) + 1, m.heldItem) || null;
+    } catch (_) { return null; }
+  }
+  // Per team member: how much it matters against the next gym (weight) and what a move upgrade is worth
+  // there, in "tiers" (1 = an ordinary upgrade; more if the new move hits this gym much harder).
+  function gymPlan() {
+    const team = (state.team || []).filter(Boolean);
+    const gym = nextGym();
+    const leadIdx = team.findIndex(m => m.currentHp > 0);
+    const lead = team[leadIdx] || team[0];
+    const foes = gym && gym.team.length ? gym.team : [];
+    const gymLevel = foes.length ? foes.reduce((a, f) => a + (f.level || 1), 0) / foes.length : (lead?.level || 5);
+    // Level matters twice: stats grow with level, so a higher level both hits harder and lasts longer
+    // (strength ~ level squared, relative to the gym). Being hit super-effectively by the gym's types costs the same way.
+    const staying = m => {
+      const lv = (Math.max(m.level || 1, 1) / Math.max(gymLevel, 1)) ** 2;
+      const hurt = foes.length ? foes.reduce((a, f) => a + Math.max(...(f.types.length ? f.types : ["Normal"]).map(t => (m.types || []).reduce((x, d) => x * typeMult(t, d), 1))), 0) / foes.length : 1;
+      return lv / Math.max(hurt, 0.25);
+    };
+    const cur = team.map(m => { let mv = null; try { mv = getMoveForPokemon(m); } catch (_) {} return moveVsGym(m, mv, gym) * staying(m); });
+    const best = Math.max(...cur, 0.05);
+    const tm = window.__pokelikeBrain ? window.__pokelikeBrain.tierMult() : 1.4;
+    return { gym, rows: team.map((m, i) => {
+      const role = i === leadIdx ? 1 : 0.5;
+      const matchup = Math.max(cur[i], 0.05) / best; // 1 = our best answer to this gym, 0.25 = a quarter of its damage
+      let tmTiers = 0;
+      if (m.currentHp > 0 && tierOf(m) < 2) {
+        const nm = nextTierMove(m);
+        const after = nm ? moveVsGym(m, nm, gym) * staying(m) : cur[i] * tm;
+        tmTiers = Math.max(0, Math.log(Math.max(after, 0.05) / Math.max(cur[i], 0.05)) / Math.log(tm));
+        // the upgraded move counts with its own matchup, not the old one
+        tmTiers *= Math.max(after, 0.05) / Math.max(best, after);
+        tmTiers = Math.max(tmTiers, 0.3); // a stronger move still helps in the fights before the gym
+      }
+      return { weight: role * matchup, tmTiers, vsGym: cur[i] };
+    }) };
+  }
+
   let dexByName = null;
   function dexEntry(name) {
     try {
@@ -509,7 +581,8 @@
       const btn = btns.find(x => Number(x.dataset.tutor) === r.holder);
       clickEl(btn);
       const h = rows[r.holder];
-      console.log(`[Pokelike Bot] Move Tutor -> ${h.name} Lv${h.level} ${norm(btn.innerText)} (value ${r.score.toFixed(1)}; offered: ${usable.map(u => u.name).join(", ")})`);
+      const gymT = nextGym()?.type;
+      console.log(`[Pokelike Bot] Move Tutor (next gym: ${gymT || "?"}) -> ` + usable.map(u => `${u.name} ${(b.scoreItem("tm_normal", [u], itemContext()).score).toFixed(1)}`).join(" | ") + ` => ${h.name} ${norm(btn.innerText)}`);
       return `Move Tutor: taught ${h.name} ${norm(btn.innerText).replace(/^→\s*/, "")}`;
     }
 
@@ -821,6 +894,7 @@
       clearFights() { window.__pokelikeBotFights = []; localStorage.removeItem(FIGHTS_KEY); },
       brain() { return window.__pokelikeBrain?.summary(); },
       resetBrain() { window.__pokelikeBrain?.reset(); },
+      plan() { try { const p = gymPlan(); return { gym: p.gym && p.gym.type, team: (state.team || []).map((m, i) => ({ name: m.name, ...p.rows[i] })) }; } catch (e) { return String(e); } },
       status() { return { running, screen: screenId(), note, badges: state?.badges, target: targetBadges() }; }
     };
   }
