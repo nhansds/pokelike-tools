@@ -32,7 +32,7 @@
   let starterPick = null;
   let regionClickedOn = null;
   // Screens where the human decides; the bot just waits and resumes when the screen changes.
-  const HUMAN_SCREENS = new Set(["catch-screen", "item-screen", "swap-screen"]);
+  const HUMAN_SCREENS = new Set(["catch-screen", "item-screen"]);
   const AUTO_CATCH_KEY = "pokelikeBotAutoCatch"; // set to "0" to choose catches yourself
   const SKIP_BTN_RE = /\b(skip|no thanks|keep (my|current)|cancel|don.?t|leave|decline|pass)\b/i;
   const NEXT_BTN_RE = /^\s*(continue|next|ok|okay|done|close|skip|leave|confirm|take|keep|no thanks|got it)\b/i;
@@ -1749,6 +1749,37 @@
       return `wonder trade: offering ${best.name}`;
     }
 
+    // Replace screen (after catching with a full team): release the member chosen on the catch screen.
+    // Its cards are in team order (#swap-choices); anything unexpected cancels, which keeps the old team.
+    const REPLACE_MARGIN = 0.6, REPLACE_PER_LEVEL = 0.2;
+    let pendingRelease = null, releasedAt = 0;
+    function handleSwapScreen(idleFor) {
+      const root = document.getElementById("swap-screen");
+      const cancel = document.getElementById("btn-cancel-swap") || findButtonAnywhere(/\b(cancel|keep|skip|back|release none|don.?t)\b/i);
+      const bail = why => {
+        pendingRelease = null;
+        if (cancel) { lastActionAt = Date.now(); clickEl(cancel); console.log(`[Pokelike Bot] replace screen -> cancel (${why})`); return `replace: cancelled (${why})`; }
+        return idleFor > 4000 ? "learn" : `replace: looking for cancel (${why})`;
+      };
+      if (Date.now() - releasedAt < 2500) return "replace: waiting";
+      if (!pendingRelease || Date.now() - pendingRelease.at > 60000) return bail("no replacement planned");
+      const team = state.team || [];
+      let idx = pendingRelease.uid != null ? team.findIndex(m => m && m._uid === pendingRelease.uid) : -1;
+      if (idx < 0) idx = team.findIndex(m => m && m.name === pendingRelease.name);
+      if (idx < 0) return bail("member not found");
+      const list = document.getElementById("swap-choices") || root;
+      let cards = [...(list?.querySelectorAll(".poke-card") || [])].filter(visible);
+      if (cards.length !== team.length) cards = [...(list?.children || [])].filter(visible);
+      const card = cards.length === team.length ? cards[idx] : cards.find(el => new RegExp("\\b" + pendingRelease.name + "\\b", "i").test(norm(el.innerText)));
+      if (!card || !new RegExp(pendingRelease.name, "i").test(norm(card.innerText))) return bail(`no card for ${pendingRelease.name}`);
+      const target = card.querySelector(".poke-card") || card;
+      releasedAt = Date.now(); lastActionAt = Date.now();
+      console.log(`[Pokelike Bot] replace screen -> releasing ${pendingRelease.name}`);
+      const name = pendingRelease.name; pendingRelease = null;
+      clickEl(target);
+      return `replace: released ${name}`;
+    }
+
     // Catch screen: catch the Pokemon that helps the run most. Free while the team has room (< 6);
     // with a full team it flees instead, because a catch would open the replace-a-member screen.
     let caughtAt = 0;
@@ -1761,7 +1792,28 @@
       if (!cards.length) return skip ? "catch: no readable cards, waiting for you" : "catch: loading";
       const teamFull = (state.team || []).length >= 6;
       if (teamFull) {
-        if (skip) { caughtAt = Date.now(); lastActionAt = Date.now(); clickEl(skip); return "catch: team full, fled"; }
+        // Full team: catch only if an offer is clearly better than our weakest member, then release that member
+        // on the next screen. A catch comes in at the map's level and stays that far behind (every member gains
+        // the same levels), so each level below the member it replaces counts against it.
+        const team6 = state.team || [];
+        const { gyms, next } = gymsAndNext();
+        const rows = tradeTeamRows();
+        let best = null;
+        for (const c of cards) for (let i = 0; i < team6.length; i++) {
+          const rest = rows.filter((_, k) => k !== i);
+          const v = b.scoreCatch(c, rest, gyms, next, typeMult).score - REPLACE_PER_LEVEL * Math.max(0, (team6[i].level || 5) - c.level);
+          const gain = v - keepValue(i);
+          if (!best || gain > best.gain) best = { c, i, v, gain };
+        }
+        if (best) console.log(`[Pokelike Bot] catch with a full team -> best: ${best.c.name} Lv${best.c.level} for ${team6[best.i].name} Lv${team6[best.i].level} (offer ${best.v.toFixed(2)} vs keep ${(best.v - best.gain).toFixed(2)}, gain ${best.gain.toFixed(2)})`);
+        if (best && best.gain >= REPLACE_MARGIN) {
+          pendingRelease = { uid: team6[best.i]._uid ?? null, name: team6[best.i].name, idx: best.i, at: Date.now() };
+          caughtAt = Date.now(); lastActionAt = Date.now();
+          clickEl(best.c.el);
+          b.recordCatch(best.c.name, best.c.types);
+          return `catch: ${best.c.name}, replacing ${team6[best.i].name}`;
+        }
+        if (skip) { caughtAt = Date.now(); lastActionAt = Date.now(); clickEl(skip); return "catch: team full, nothing better, fled"; }
         return "catch: team full, waiting for you";
       }
       const team = (state.team || []).filter(Boolean).map(m => ({ name: m.name, types: m.types || [], level: m.level, bst: finalBst(m.speciesId) }));
@@ -1929,6 +1981,12 @@
       }
       if (screen === "item-screen" && hasState) { note = handleItemScreen(); return badge(`Bot on (v${VERSION}) - ${note}`); }
       if (screen === "catch-screen" && hasState) { note = handleCatchScreen(); return badge(`Bot on (v${VERSION}) - ${note}`); }
+      if (screen === "swap-screen" && hasState && !state.savedTrade) {
+        // A trade-release screen (endless modes) shares this screen; the bot declines those (cancel).
+        note = handleSwapScreen(idleFor);
+        if (note === "learn") return learn(screen);
+        return badge(`Bot on (v${VERSION}) - ${note}`);
+      }
       if (HUMAN_SCREENS.has(screen)) { note = `waiting for you (${screen.replace("-screen", "")})`; return badge(`Bot on - ${note}`); }
 
       if (Date.now() - lastActionAt < 400) return;
