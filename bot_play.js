@@ -548,6 +548,52 @@
     let note = "starting";
     let defeats = 0;
     let chosen = null; // node picked before a lead swap
+    // Evolution: after an evolution item (or a level-up evolution) the game plays an animation. Wait for it
+    // (pressing its skip button when there is one) so fights don't start with the old form.
+    let evoWait = null; // { uid, name, species, until }
+    const EVO_SKIP_RE = /^\s*(skip|continue|ok|okay|done|next|close|nice|great|tap)\b/i;
+    function evolutionOverlay() {
+      // Only overlays: not markers inside the team bar or a normal screen.
+      const els = [...document.querySelectorAll("[class*='evol' i],[id*='evol' i]")].filter(visible)
+        .filter(e => !e.closest("#team-bar, [id$='-screen'], .team-slot") && !ignoredOverlays.has(e));
+      if (els.length) return els[0];
+      // Fallback: a fixed overlay whose text talks about evolving.
+      return [...document.querySelectorAll("body > div")].filter(visible).find(e => {
+        const st = getComputedStyle(e);
+        return (st.position === "fixed" || st.position === "absolute") && /\bevolv/i.test(e.innerText || "") && !e.closest("[id$='-screen']");
+      }) || null;
+    }
+    const ignoredOverlays = new WeakSet();
+    let overlaySeen = null;
+    function handleEvolution() {
+      const ov = evolutionOverlay();
+      if (ov && overlaySeen?.el !== ov) overlaySeen = { el: ov, at: Date.now() };
+      if (ov && Date.now() - overlaySeen.at > 20000) {
+        // Still there after 20 s: not an animation; stop treating it as one.
+        console.log("[Pokelike Bot] ignoring a long-lived 'evolution' element. If evolutions misbehave, send Claude:\n" + ov.outerHTML.slice(0, 1500));
+        ignoredOverlays.add(ov); overlaySeen = null;
+        return null;
+      }
+      if (ov) {
+        const scope = ov.closest("[class*='overlay'],[class*='modal'],[id*='modal']") || ov;
+        const btn = [...scope.querySelectorAll("button,[role=button]")].filter(visible).find(b => EVO_SKIP_RE.test(norm(b.innerText)))
+          || findButtonAnywhere(/^\s*skip\b/i);
+        if (btn && Date.now() - lastActionAt > 500) { lastActionAt = Date.now(); clickEl(btn); return `evolution: pressed "${norm(btn.innerText).slice(0, 15)}"`; }
+        return "evolution playing, waiting";
+      }
+      if (evoWait) {
+        const m = (state.team || []).find(x => x && (x._uid === evoWait.uid || x === evoWait.ref));
+        const changed = !m || m.name !== evoWait.name || m.speciesId !== evoWait.species;
+        if (changed || Date.now() > evoWait.until) {
+          if (changed && m) console.log(`[Pokelike Bot] ${evoWait.name} evolved into ${m.name}`);
+          evoWait = null;
+          lastActionAt = Date.now(); // give the screen a moment to settle
+          return "evolution done";
+        }
+        return `waiting for ${evoWait.name} to evolve`;
+      }
+      return null;
+    }
     let pending = null; // node the bot (or you) entered, waiting to see what it gave
     let countedDefeat = false;
 
@@ -683,6 +729,11 @@
       lastActionAt = Date.now();
       clickEl(click);
       console.log(`[Pokelike Bot] ${verb} ${name} -> ${target.name} Lv${target.level} (value ${r.score.toFixed(1)})`);
+      if (usable && (id === "moon_stone" || id === "rare_candy")) {
+        const m = (state.team || [])[target.idx];
+        // Rare Candy only evolves sometimes, so it waits less.
+        if (m) evoWait = { uid: m._uid, ref: m, name: m.name, species: m.speciesId, until: Date.now() + (id === "moon_stone" ? 12000 : 4000) };
+      }
       return `${verb} ${name} on ${target.name}`;
     }
 
@@ -845,6 +896,10 @@
       }
       if (!hasState && screen !== "starter-screen") { note = "no run yet"; return badge(`Bot on - ${note}`); }
 
+      if (hasState) {
+        const evoNote = handleEvolution();
+        if (evoNote) { note = evoNote; return badge(`Bot on (v${VERSION}) - ${note}`); }
+      }
       if (hasState && Date.now() - lastActionAt >= 600) {
         const tmNote = handleMoveTutor() || handleItemModal();
         if (tmNote) { note = tmNote; return badge(`Bot on (v${VERSION}) - ${note}`); }
