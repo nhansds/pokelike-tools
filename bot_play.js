@@ -1481,8 +1481,10 @@
     const EVO_SKIP_RE = /^\s*(skip|continue|ok|okay|done|next|close|nice|great|tap)\b/i;
     function evolutionOverlay() {
       // Only overlays: not markers inside the team bar or a normal screen.
+      // (an evolution *screen* counts too: e.g. #evolution-screen, while normal screens don't)
       const els = [...document.querySelectorAll("[class*='evol' i],[id*='evol' i]")].filter(visible)
-        .filter(e => !e.closest("#team-bar, [id$='-screen'], .team-slot") && !ignoredOverlays.has(e));
+        .filter(e => !e.closest("#team-bar, .team-slot") && !ignoredOverlays.has(e))
+        .filter(e => { const sc = e.closest("[id$='-screen']"); return !sc || /evol/i.test(sc.id); });
       if (els.length) return els[0];
       // Fallback: a fixed overlay whose text talks about evolving.
       return [...document.querySelectorAll("body > div")].filter(visible).find(e => {
@@ -1506,6 +1508,8 @@
         const btn = [...scope.querySelectorAll("button,[role=button]")].filter(visible).find(b => EVO_SKIP_RE.test(norm(b.innerText)))
           || findButtonAnywhere(/^\s*skip\b/i);
         if (btn && Date.now() - lastActionAt > 500) { lastActionAt = Date.now(); clickEl(btn); return `evolution: pressed "${norm(btn.innerText).slice(0, 15)}"`; }
+        // No button: the animation skips on a click, so click the animation itself.
+        if (!btn && Date.now() - lastActionAt > 600 && Date.now() - overlaySeen.at > 400) { lastActionAt = Date.now(); clickEl(scope); return "evolution: clicked to skip"; }
         return "evolution playing, waiting";
       }
       if (evoWait) {
@@ -1516,6 +1520,11 @@
           evoWait = null;
           lastActionAt = Date.now(); // give the screen a moment to settle
           return "evolution done";
+        }
+        // Don't sit through the animation: after a moment, press any skip/continue button that shows up.
+        if (Date.now() - lastActionAt > 700) {
+          const btn = findButtonAnywhere(/^\s*(skip|continue|ok|okay|done|next|close|nice|great|tap)\b/i);
+          if (btn) { lastActionAt = Date.now(); clickEl(btn); return `evolution: pressed "${norm(btn.innerText).slice(0, 15)}"`; }
         }
         return `waiting for ${evoWait.name} to evolve`;
       }
@@ -1686,7 +1695,7 @@
         console.log(`[Pokelike Bot] ${snap.name} evolved into ${before.name}`);
       } else if (snap) {
         // Rare Candy only evolves sometimes, so it waits less.
-        evoWait = { ...snap, until: Date.now() + (id === "moon_stone" ? 12000 : 4000) };
+        evoWait = { ...snap, until: Date.now() + (id === "moon_stone" ? 5000 : 2500) };
       }
       console.log(`[Pokelike Bot] ${verb} ${name} -> ${target.name} Lv${target.level} (value ${r.score.toFixed(1)})`);
       return `${verb} ${name} on ${target.name}`;
