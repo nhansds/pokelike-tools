@@ -21,7 +21,7 @@ function shortReport(d,since){
   for(const f of fights){
     const boring=!f.boss&&f.result==="win"&&(f.pWin==null||f.pWin>0.9);
     if(boring){easy++;continue}
-    out.push(`${hhmm(f.t)} m${f.map} ${f.node}${f.label?":"+f.label:""} ${f.result.toUpperCase()} pred${pc(f.pWin)} | foe: ${(f.enemy||[]).map(mon).join(", ")} | us: ${(f.mine||[]).map(mon).join(", ")}${f.mineAfter?" | after: "+f.mineAfter.join(", "):""}${f.order?" | "+f.order:""}`);
+    out.push(`${hhmm(f.t)} m${f.map} ${f.node}${f.label?":"+f.label:""} ${f.result.toUpperCase()} pred${pc(f.pWin)}${f.simP!=null?" sim"+pc(f.simP):""} | foe: ${(f.enemy||[]).map(mon).join(", ")} | us: ${(f.mine||[]).map(mon).join(", ")}${f.mineAfter?" | after: "+f.mineAfter.join(", "):""}${f.order?" | "+f.order:""}`);
   }
   out.push(`(+${easy} easy wins not shown)`);
   // Runs: one line per run with how far it got, then the risky route picks.

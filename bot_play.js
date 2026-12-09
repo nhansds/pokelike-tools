@@ -945,7 +945,10 @@
       // Aim for about two members more than our badge count; each catch short of that is worth ~6% of a badge.
       // Small teams keep dying in Johto (a lone starter at map 3), so a catch is worth a lot while the team is
       // under 3 + badges members, more the further under it is.
-      { const size = (ctx.teamSize || 1) + acc.members, want = Math.min(6, 3 + (state.badges || 0));
+      // Each catch is a node without XP, and levels decide most fights: a run with 6 members caught on the way
+      // reached Morty 8 levels short. So aim for 2 + badges members (max 5) and let catches beyond that compete
+      // on their own value.
+      { const size = (ctx.teamSize || 1) + acc.members, want = Math.min(5, 2 + (state.badges || 0));
         if (n.type === "catch" && ctx.teamRoom > 0 && size < want) a.bias += Math.min(0.3, 0.1 * (want - size)) * P.death; }
       a.bias += n.type === "trade" ? -0.2 : 0; // Wonder Trade: free to look, taken only for a clear upgrade
       // A beaten legendary joins the team: a new member far stronger than a normal catch (worth about
