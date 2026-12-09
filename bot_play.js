@@ -5,6 +5,10 @@
     stuckMs: 25000,
     battleStuckMs: 90000,
     healBelow: 0.6,
+    // Trainer matchup thresholds on the team strength score (1 = even). Tune these after a few fights.
+    avoidBelow: 0.6,
+    cautionBelow: 0.9,
+    favoredAbove: 1.6,
     targetKey: "pokelikeBotTargetBadges",
     defaultTargetBadges: 1
   };
@@ -106,12 +110,37 @@
     } catch (_) {}
     return null;
   }
-  // > 1 means the trainer is favored against our team, < 1 means we are favored.
-  function matchupRatio(types) {
+  function enemyLevelFor(node) {
+    for (const fn of ["trainerFightLevel", "getLevelForNode"]) {
+      try { const v = Number(window[fn]?.(node)); if (Number.isFinite(v) && v > 0) return v; } catch (_) {}
+    }
+    return null;
+  }
+  // Our best offensive pull against the enemy types: the Pokemon's actual move (type + power) when the game exposes it,
+  // otherwise its own types.
+  function ourOffense(m, enemyTypes) {
+    try {
+      const mv = typeof getMoveForPokemon === "function" ? getMoveForPokemon(m) : null;
+      if (mv && typeof mv.type === "string") {
+        const stab = (m.types || []).includes(mv.type) ? 1.5 : 1;
+        const power = Number(mv.power) > 0 ? Number(mv.power) / 60 : 1;
+        return enemyTypes.reduce((acc, d) => acc * typeMult(mv.type, d), 1) * stab * power;
+      }
+    } catch (_) {}
+    return effOn(m.types, enemyTypes);
+  }
+  // Rough strength score for the whole team vs this trainer: > 1 means we are favored, < 1 means they are.
+  // Level counts quadratically (a damage dealt ~ level and damage taken ~ 1/level), type and move multiply on top.
+  function teamStrength(types, enemyLevel) {
     const team = (state.team || []).filter(m => m && m.currentHp > 0 && m.types?.length);
-    if (!team.length || !types) return 1;
-    const ratios = team.map(m => effOn(types, m.types) / Math.max(effOn(m.types, types), 0.25));
-    return ratios.reduce((a, b) => a + b, 0) / ratios.length;
+    if (!team.length || !types) return { strength: 1 };
+    const parts = team.map(m => {
+      const lv = enemyLevel ? Math.max(m.level, 1) / enemyLevel : 1;
+      const theirs = Math.max(effOn(types, m.types), 0.25);
+      const ours = Math.max(ourOffense(m, types), 0.25);
+      return (lv * lv) * (ours / theirs);
+    });
+    return { strength: parts.reduce((a, b) => a + b, 0) / parts.length, enemyLevel };
   }
   let warnedNoTypes = false;
 
@@ -126,9 +155,9 @@
       if (n.type === "trainer") {
         const types = trainerTypes(n);
         if (!types && !warnedNoTypes) { warnedNoTypes = true; console.log("[Pokelike Bot] could not read trainer types; matchup avoidance is off for trainers"); }
-        const r = matchupRatio(types);
-        if (types) matchupNote[n.id] = `${types.join("/")} x${r.toFixed(2)}`;
-        if (r >= 2) adj = -70; else if (r >= 1.5) adj = -40; else if (r <= 0.5) adj = 10;
+        const { strength, enemyLevel } = teamStrength(types, enemyLevelFor(n));
+        if (types) matchupNote[n.id] = `${types.join("/")} Lv${enemyLevel || "?"} strength ${strength.toFixed(2)}`;
+        if (strength < OPTIONS.avoidBelow) adj = -70; else if (strength < OPTIONS.cautionBelow) adj = -40; else if (strength > OPTIONS.favoredAbove) adj = 10;
       }
       return base(n) + adj;
     };
