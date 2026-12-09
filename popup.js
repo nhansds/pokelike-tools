@@ -12,7 +12,7 @@ const exportAll=document.getElementById("exportAll");
 function getExport(){return new Promise((ok,bad)=>chrome.runtime.sendMessage({type:"EXPORT_FIGHTS"},r=>r?.error||!r?.data?bad(r?.error||"no data"):ok(JSON.parse(r.data))))}
 const pc=x=>x==null?"?":Math.round(x*100);
 const hhmm=t=>(t||"").slice(11,16);
-function mon(m){return `${m.name} L${m.level}${m.hpFrac!=null&&m.hpFrac<1?" "+pc(m.hpFrac)+"%":""}${m.move?" "+m.move.name+"("+m.move.type+" "+m.move.power+")":""}`}
+function mon(m){const it=m.item||(m.heldItem&&(m.heldItem.name||m.heldItem.id));return `${m.name} L${m.level}${m.hpFrac!=null&&m.hpFrac<1?" "+pc(m.hpFrac)+"%":""}${m.move?" "+m.move.name+"("+m.move.type+" "+m.move.power+")":""}${it?" @"+it:""}`}
 // Short text: only what happened since the last copy. Easy, expected wins are just counted.
 function shortReport(d,since){
   const fights=(d.fights||[]).filter(f=>!since||f.t>since),routes=(d.routes||[]).filter(r=>!since||r.t>since);

@@ -1422,7 +1422,7 @@
     window.__pokelikeBotFights = loadFights();
     window.runBattleScreen = function (enemyTeam, ...rest) {
       try {
-        const row = m => ({ name: m.name, level: m.level, types: m.types || [], hp: m.maxHp, hpFrac: m.maxHp ? Math.round(Math.max(0, m.currentHp) / m.maxHp * 100) / 100 : 1, baseStats: m.baseStats || null, move: (() => { try { const mv = getMoveForPokemon(m); return mv ? { name: mv.name, type: mv.type, power: mv.power, isSpecial: mv.isSpecial } : null; } catch (_) { return null; } })() });
+        const row = m => ({ name: m.name, level: m.level, types: m.types || [], hp: m.maxHp, hpFrac: m.maxHp ? Math.round(Math.max(0, m.currentHp) / m.maxHp * 100) / 100 : 1, baseStats: m.baseStats || null, item: m.heldItem?.name || m.heldItem?.id || null, move: (() => { try { const mv = getMoveForPokemon(m); return mv ? { name: mv.name, type: mv.type, power: mv.power, isSpecial: mv.isSpecial } : null; } catch (_) { return null; } })() });
         const entry = {
           t: new Date().toISOString(), map: state.currentMap, node: state.currentNode?.type,
           label: typeof rest[3] === "string" ? rest[3] : "", boss: !!rest[0],
