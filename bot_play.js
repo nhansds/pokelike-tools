@@ -496,6 +496,60 @@
     }
     return moved;
   }
+  // ---- Held items: give each Pokemon the item that does the most against these foes ----
+  // The game's own move picker says which move a Pokemon would use holding each item (Metronome switches a
+  // dual type to its other type, type boosters make it use that type when it can), then the item's damage
+  // and bulk effect apply on top. Every way of sharing the held items among the living team is tried,
+  // weighting the lead most. Lucky Egg and Mega Stones stay where they are.
+  const FIXED_ITEM = id => /mega|lucky_egg|_stone$/.test(String(id || ""));
+  function moveHolding(m, item) {
+    try {
+      if (typeof getBestMove === "function") {
+        const shift = typeof moveTypeShiftOf === "function" ? moveTypeShiftOf(m) : undefined;
+        const mv = getBestMove(m.types || ["Normal"], m.baseStats, m.speciesId, tierOf(m), item || null, shift);
+        if (mv && Number(mv.power) > 0) return mv;
+      }
+    } catch (_) {}
+    try { return getMoveForPokemon(m); } catch (_) { return null; }
+  }
+  function holdValue(m, item, foes) {
+    const mv = moveHolding(m, item);
+    let off = 1, def = 1;
+    const b = window.__pokelikeBrain;
+    if (item && b && typeof b.heldEffect === "function") {
+      const e = b.heldEffect(item.id, { moveType: mv && mv.type, types: m.types || [], special: !!(mv && mv.isSpecial), dual: (m.types || []).length > 1 });
+      off = e.off || 1; def = e.def || 1;
+      if (item.id === "metronome") off = 1.2; // its type switch is already in the move above
+    }
+    return strengthVs(m, foes, mv) * off * def;
+  }
+  function arrangeItemsFor(foes, label) {
+    if (!foes || !foes.length || !foes.some(f => f.types && f.types.length)) return false; // only when we know their types
+    const team = (state.team || []).filter(Boolean);
+    const slots = team.map((m, i) => i).filter(i => team[i].currentHp > 0 && !FIXED_ITEM(team[i].heldItem?.id));
+    const items = slots.map(i => team[i].heldItem).filter(Boolean);
+    if (!items.length || slots.length < 2) return false;
+    const weight = k => 1 / Math.pow(2, k); // slot order = battle order
+    const cache = new Map();
+    const val = (i, it) => { const key = i + ":" + (it ? it.id : "-"); if (!cache.has(key)) cache.set(key, holdValue(team[i], it, foes)); return cache.get(key); };
+    const total = assign => slots.reduce((s, i, k) => s + weight(k) * val(i, assign[k]), 0);
+    const pool = items.concat(Array(slots.length - items.length).fill(null));
+    let best = null;
+    for (const p of permutations(pool.map((_, k) => k))) {
+      const assign = p.map(k => pool[k]);
+      const v = total(assign);
+      if (!best || v > best.v + 1e-9) best = { v, assign };
+    }
+    const now = total(slots.map(i => team[i].heldItem || null));
+    if (!best || best.v <= now * 1.05) return false;
+    slots.forEach((i, k) => { team[i].heldItem = best.assign[k]; try { if (typeof syncMegaForm === "function") syncMegaForm(team[i]); } catch (_) {} });
+    try { if (typeof saveRun === "function") saveRun(); } catch (_) {}
+    try { if (typeof renderItemBadges === "function") renderItemBadges(state.items); } catch (_) {}
+    try { if (typeof renderTeamBar === "function") renderTeamBar(state.team); } catch (_) {}
+    try { if (typeof refreshTraitPanel === "function") refreshTraitPanel(); } catch (_) {}
+    console.log(`[Pokelike Bot] items for ${label}: ` + slots.map((i, k) => `${team[i].name} @${best.assign[k] ? best.assign[k].name || best.assign[k].id : "-"}`).join(", ") + ` (+${Math.round((best.v / Math.max(now, 1e-6) - 1) * 100)}%)`);
+    return true;
+  }
   // Choose and apply the best order against these foes if it is clearly better than the current one.
   function arrangeFor(foes, label) {
     const team = (state.team || []).filter(Boolean);
@@ -1471,7 +1525,8 @@
           const what = node.type === "boss" ? `${nextGym()?.elite ? "Elite Four" : "gym"} (${nextGym()?.type || "?"})` : node.type === "trainer" ? `trainer (${(trainerTypes(node) || []).join("/") || "?"})` : "wild battle";
           chosenArranged = `${state.runSeed}:${state.currentMap}:${node.id}`;
           let changed = false;
-          try { changed = arrangeFor(foes, what); } catch (e) { console.warn("[Pokelike Bot] order error", e); }
+          try { changed = arrangeItemsFor(foes, what); } catch (e) { console.warn("[Pokelike Bot] item swap error", e); }
+          try { changed = arrangeFor(foes, what) || changed; } catch (e) { console.warn("[Pokelike Bot] order error", e); }
           if (changed) {
             chosen = { id: node.id, at: Date.now() };
             lastActionAt = Date.now();
@@ -1528,7 +1583,9 @@
         if (foe && elitePrepDone !== key) {
           elitePrepDone = key;
           let changed = false;
-          try { changed = arrangeFor(foe.team.map(f => ({ ...f, moveTier: 2 })), `${foe.name} (${foe.type})`); } catch (e) { console.warn("[Pokelike Bot] order error", e); }
+          const eFoes = foe.team.map(f => ({ ...f, moveTier: 2 }));
+          try { changed = arrangeItemsFor(eFoes, `${foe.name} (${foe.type})`); } catch (e) { console.warn("[Pokelike Bot] item swap error", e); }
+          try { changed = arrangeFor(eFoes, `${foe.name} (${foe.type})`) || changed; } catch (e) { console.warn("[Pokelike Bot] order error", e); }
           if (changed) { lastActionAt = Date.now(); note = `elite prep: lead ${state.team[0]?.name}`; return; }
           console.log(`[Pokelike Bot] order for ${foe.name} (${foe.type}): keeping ${(state.team || []).map(m => m.name).join(" > ")}`);
         }
