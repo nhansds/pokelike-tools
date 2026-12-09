@@ -886,6 +886,7 @@
   // fainted, at an estimated 88%), so their loss chance is counted ~2.5x. A strong, healthy team still takes
   // them: a win adds the legendary to the team (see planRoute).
   const LEGENDARY_POW = 2.5;
+  const SILVER_GOAL = 0.25; // worth a quarter of a badge, on top of what his levels and heal already add
   // Cap on a fight's win chance from the simulation. With real foe stats (gyms, trainers' species, Silver)
   // the simulation is trusted fully. With guessed stats (wild Pokemon) it only vetoes: when it says we lose,
   // e.g. a lone Pokemon at 8% HP, the fight is no longer "safe" whatever the averaged model says.
@@ -977,6 +978,10 @@
       // Silver sets every member's HP to full after a win (the game's doSilverNode: currentHp = maxHp for the
       // whole team, fainted ones included), so past Silver the team is as good as after a Pokemon Center.
       if (n.type === "silver") { a.h = 1; a.healed = true; }
+      // Silver is a goal of its own (levels, double XP and a full heal that the stats above undercount):
+      // a bonus for each path that gets through him, scaled by the chance of getting through, so the bot
+      // steers toward Silver and gets ready for him (heal, level) rather than walking in when he would win.
+      if (n.type === "silver") a.bias += SILVER_GOAL * P.death * a.surv;
       if (ctx.canTm) a.tiers += (e.dTier || 0) * 2 / (alive + 1);
       // A held item is worth about half a move tier for its holder (more if someone holds nothing yet).
       if (n.type === "item") a.tiers += (freeHolders > a.items ? 0.5 : 0.15) * 2 / (alive + 1), a.items++;
