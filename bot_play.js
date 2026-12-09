@@ -342,6 +342,7 @@
   let warnedNoTypes = false;
   let elitePrepDone = null;
   let chosenArranged = null; // node whose team order was already decided
+  let lastArrange = null;    // { nodeId, text }: what the bot did with the order before this node (for the fight log)
 
   // ---- Learned decisions ----
   // Game objects -> plain rows the brain understands.
@@ -1426,7 +1427,8 @@
         const entry = {
           t: new Date().toISOString(), map: state.currentMap, node: state.currentNode?.type,
           label: typeof rest[3] === "string" ? rest[3] : "", boss: !!rest[0],
-          enemy: (enemyTeam || []).map(row), mine: (state.team || []).map(row), result: "pending"
+          enemy: (enemyTeam || []).map(row), mine: (state.team || []).map(row), result: "pending",
+          order: lastArrange && lastArrange.nodeId === state.currentNode?.id ? lastArrange.text : "not checked"
         };
         const b = window.__pokelikeBrain;
         entry.xv = 3;
@@ -1946,12 +1948,15 @@
         chosen = null;
         if (!node) return halt("no accessible map nodes");
         const foes = nodeFoes(node, window.__pokelikeBrain);
+        if (!foes) lastArrange = { nodeId: node.id, text: node.type === "question" ? "not checked (? node: fight unknown until clicked)" : "not checked (no foe info)" };
+        else if (typeof swapPartyLeadWith !== "function") lastArrange = { nodeId: node.id, text: "not checked (game swap function missing)" };
         if (foes && typeof swapPartyLeadWith === "function" && chosenArranged !== `${state.runSeed}:${state.currentMap}:${node.id}`) {
           const what = node.type === "boss" ? `${nextGym()?.elite ? "Elite Four" : "gym"} (${nextGym()?.type || "?"})` : node.type === "trainer" ? `trainer (${(trainerTypes(node) || []).join("/") || "?"})` : foes.label || (RIVAL_TYPES.has(node.type) ? node.type : "wild battle");
           chosenArranged = `${state.runSeed}:${state.currentMap}:${node.id}`;
-          let changed = false;
-          try { changed = arrangeItemsFor(foes, what); } catch (e) { console.warn("[Pokelike Bot] item swap error", e); }
-          try { changed = arrangeFor(foes, what) || changed; } catch (e) { console.warn("[Pokelike Bot] order error", e); }
+          let changed = false, itemsMoved = false, orderMoved = false;
+          try { itemsMoved = changed = arrangeItemsFor(foes, what); } catch (e) { console.warn("[Pokelike Bot] item swap error", e); }
+          try { orderMoved = arrangeFor(foes, what); changed = orderMoved || changed; } catch (e) { console.warn("[Pokelike Bot] order error", e); }
+          lastArrange = { nodeId: node.id, text: `${orderMoved ? "reordered" : "kept order"}${itemsMoved ? ", items moved" : ""} vs ${what}` };
           if (changed) {
             chosen = { id: node.id, at: Date.now() };
             lastActionAt = Date.now();
