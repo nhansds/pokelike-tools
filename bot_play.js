@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = "0.1.0";
+  const VERSION = "0.2.0";
   const OPTIONS = {
     tickMs: 500,
     stuckMs: 25000,
@@ -14,6 +14,8 @@
     defaultTargetBadges: 1
   };
 
+  const LEARN_KEY = "pokelikeBotLearning"; // set to "0" to use the fixed rules instead of learned decisions
+  const brain = () => (localStorage.getItem(LEARN_KEY) === "0" ? null : window.__pokelikeBrain || null);
   const PLAY_AGAIN_RE = /play again|try again|retry|new run|restart/i;
   const AUTO_KEY = "pokelikeBotAutoRestart"; // set to "0" to stop the bot from starting new runs itself
   const NEW_RUN_RE = /new (run|game|adventure)|start (run|game|adventure)|^\s*(play|start|begin|adventure|story)\b/i;
@@ -97,7 +99,7 @@
   }
 
   function hpRatio() {
-    const team = (state.team || []).filter(m => m && m.maxHp);
+    const team = ((typeof state === "object" && state && state.team) || []).filter(m => m && m.maxHp);
     if (!team.length) return 1;
     return Math.min(...team.map(m => m.currentHp / m.maxHp));
   }
@@ -167,8 +169,88 @@
   }
   let warnedNoTypes = false;
 
-  // Greedy route: heal when hurt, otherwise fights (XP) first, boss when it is the only way forward.
+  // ---- Learned decisions ----
+  // Game objects -> plain rows the brain understands.
+  function rowOf(m) {
+    let move = null;
+    try { const mv = getMoveForPokemon(m); if (mv && typeof mv.type === "string") move = { type: mv.type, power: Number(mv.power) || 0 }; } catch (_) {}
+    return { level: m.level, types: m.types || [], hpFrac: m.maxHp ? Math.max(0, m.currentHp) / m.maxHp : 1, move };
+  }
+  const teamRows = () => (state.team || []).filter(Boolean).map(rowOf);
+  function guessFight(types, level, count, boss) {
+    if (!level) return null;
+    const enemy = Array.from({ length: count }, () => ({ level, types: types || [], hpFrac: 1, move: null }));
+    return window.__pokelikeBrain.features({ mine: teamRows(), enemy, boss }, typeMult);
+  }
+  function bossNode() { return Object.values(state.map?.nodes || {}).find(n => n.type === "boss") || null; }
+  function decisionContext(b) {
+    const team = (state.team || []).filter(Boolean);
+    const alive = team.filter(m => m.currentHp > 0);
+    const boss = bossNode();
+    const bossX = boss ? guessFight([], enemyLevelFor(boss), b.foesFor("boss"), true) : null;
+    return {
+      avgLevel: alive.length ? alive.reduce((s, m) => s + m.level, 0) / alive.length : 5,
+      hpMean: team.length ? team.reduce((s, m) => s + (m.maxHp ? Math.max(0, m.currentHp) / m.maxHp : 1), 0) / team.length : 1,
+      canTm: tmWouldHelp(),
+      teamSize: team.length,
+      teamRoom: (state.maxTeamSize || 6) - team.length,
+      pBoss: bossX ? b.predictWin(bossX) : 0.5
+    };
+  }
+  function pickNodeLearned(b) {
+    const nodes = getAccessibleNodes(state.map);
+    if (!nodes.length) return null;
+    const ctx = decisionContext(b);
+    const rows = nodes.map(n => {
+      let fightX = null;
+      if (n.type === "trainer") fightX = guessFight(trainerTypes(n), enemyLevelFor(n), b.foesFor("trainer"), false);
+      else if (n.type === "battle") fightX = guessFight([], enemyLevelFor(n), b.foesFor("battle"), false);
+      const ev = b.evaluate({ type: n.type, fightX }, ctx);
+      return { n, ev, s: ev.score + Math.random() * 0.5 };
+    }).sort((a, z) => z.s - a.s);
+    console.log(`[Pokelike Bot] route (gym win ${(ctx.pBoss * 100).toFixed(0)}%, HP ${(ctx.hpMean * 100).toFixed(0)}%) -> ` +
+      rows.map(r => `${r.n.type} ${r.n.id}: ${r.ev.score.toFixed(1)}${r.ev.pWin != null ? ` win ${(r.ev.pWin * 100).toFixed(0)}%` : ""}`).join(" | ") + ` => ${rows[0].n.type}`);
+    return rows[0].n;
+  }
+
+  // Before/after snapshot of the team around one node, so the brain can learn what each node type gives.
+  function snapTeam() {
+    const out = {};
+    for (const m of state.team || []) {
+      if (!m) continue;
+      let power = 0;
+      try { power = Number(getMoveForPokemon(m)?.power) || 0; } catch (_) {}
+      out[m._uid ?? m.name] = { level: m.level, tier: tierOf(m), power, hpFrac: m.maxHp ? Math.max(0, m.currentHp) / m.maxHp : 1 };
+    }
+    return out;
+  }
+  function nodeOutcome(before, after, lost) {
+    const ids = Object.keys(before).filter(id => id in after);
+    const avg = f => (ids.length ? ids.reduce((s, id) => s + f(before[id], after[id]), 0) / ids.length : 0);
+    const b = window.__pokelikeBrain;
+    for (const id of ids) {
+      const d = after[id].tier - before[id].tier;
+      if (d > 0 && before[id].power > 0 && after[id].power > 0) b?.learnTier(Math.pow(after[id].power / before[id].power, 1 / d));
+    }
+    return {
+      dLevel: avg((x, y) => y.level - x.level),
+      dTier: ids.reduce((s, id) => s + Math.max(0, after[id].tier - before[id].tier), 0),
+      dHp: lost ? -1 : avg((x, y) => y.hpFrac - x.hpFrac),
+      dTeam: Object.keys(after).length - Object.keys(before).length,
+      lost
+    };
+  }
+
   function pickNode() {
+    const b = brain();
+    if (b) {
+      try { return pickNodeLearned(b); } catch (e) { console.warn("[Pokelike Bot] learned route failed, using fixed rules", e); }
+    }
+    return pickNodeFixed();
+  }
+
+  // Fixed rules (used when learning is off): heal when hurt, otherwise fights (XP) first, boss when it is the only way forward.
+  function pickNodeFixed() {
     const nodes = getAccessibleNodes(state.map);
     if (!nodes.length) return null;
     const hurt = hpRatio() < OPTIONS.healBelow;
@@ -232,12 +314,19 @@
           label: typeof rest[3] === "string" ? rest[3] : "", boss: !!rest[0],
           enemy: (enemyTeam || []).map(row), mine: (state.team || []).map(row), result: "pending"
         };
+        const b = window.__pokelikeBrain;
+        try { entry.x = b ? b.features({ mine: teamRows(), enemy: (enemyTeam || []).map(rowOf), boss: !!rest[0] }, typeMult) : null; } catch (_) { entry.x = null; }
+        if (b && entry.x) { entry.pWin = b.predictWin(entry.x); b.recordFoes(state.currentNode?.type || "battle", (enemyTeam || []).length); }
         window.__pokelikeBotFights.push(entry);
         saveFights();
         const fmt = r => `${r.name} Lv${r.level} [${r.types.join("/")}] ${r.hp}hp`;
         console.log(`[Pokelike Bot] FIGHT (${entry.node}${entry.label ? " - " + entry.label : ""})\n  enemy: ${entry.enemy.map(fmt).join(" | ")}\n  mine:  ${entry.mine.map(fmt).join(" | ")}`);
         const done = (cb, result) => typeof cb === "function" ? function (...a) {
-          try { entry.result = result; entry.mineAfter = (state.team || []).map(m => `${m.name} ${m.currentHp}/${m.maxHp}`); saveFights(); console.log(`[Pokelike Bot] fight result: ${result}`); } catch (_) {}
+          try {
+            entry.result = result; entry.mineAfter = (state.team || []).map(m => `${m.name} ${m.currentHp}/${m.maxHp}`); saveFights();
+            if (entry.x && window.__pokelikeBrain) window.__pokelikeBrain.learnFight(entry.x, result === "win");
+            console.log(`[Pokelike Bot] fight result: ${result}${entry.pWin != null ? ` (predicted win ${(entry.pWin * 100).toFixed(0)}%)` : ""}`);
+          } catch (_) {}
           return cb.apply(this, a);
         } : cb;
         rest[1] = done(rest[1], "win");
@@ -261,6 +350,7 @@
     let lastActionAt = 0;
     let note = "starting";
     let defeats = 0;
+    let pending = null; // node the bot (or you) entered, waiting to see what it gave
     let countedDefeat = false;
 
     function badge(text, tone) {
@@ -370,13 +460,28 @@
       const hasState = typeof state === "object" && !!state;
 
       const screen = screenId();
-      if (screen === "gameover-screen") { if (!countedDefeat) { countedDefeat = true; defeats++; } } else countedDefeat = false;
+      if (screen === "gameover-screen") {
+        if (!countedDefeat) {
+          countedDefeat = true; defeats++;
+          if (pending && hasState) { window.__pokelikeBrain?.recordNode(pending.key, nodeOutcome(pending.before, snapTeam(), true)); pending = null; }
+          window.__pokelikeBrain?.recordRun("death");
+        }
+      } else countedDefeat = false;
+      if (pending && hasState && (screen === "map-screen" || screen === "badge-screen") && state.map?.nodes?.[pending.id]?.visited) {
+        window.__pokelikeBrain?.recordNode(pending.key, nodeOutcome(pending.before, snapTeam(), false));
+        pending = null;
+      }
+      if (pending && (screen === "title-screen" || screen === "starter-screen")) pending = null;
       const badges = hasState ? (state.badges || 0) : 0;
       const key = `${screen}|${badges}|${hasState ? state.currentNode?.id : ""}|${hasState ? state.team?.map(m => m.currentHp).join(",") : ""}`;
       if (key !== lastKey) { lastKey = key; lastChangeAt = Date.now(); }
       const idleFor = Date.now() - lastChangeAt;
 
       if (hasState && badges >= targetBadges() && screen !== "title-screen" && screen !== "trainer-screen") {
+        if (localStorage.getItem("pokelikeBotBadgeRun") !== String(state.runSeed)) {
+          localStorage.setItem("pokelikeBotBadgeRun", String(state.runSeed));
+          window.__pokelikeBrain?.recordRun("badge");
+        }
         return halt(`reached ${badges} badge(s)`, "good");
       }
 
@@ -395,7 +500,7 @@
         else note = `${screen.replace("-screen", "")}: looking for the new run button`;
         return badge(`Bot on (v${VERSION}) - defeats ${defeats}\n${note}`);
       }
-      if (!hasState) { note = "no run yet"; return badge(`Bot on - ${note}`); }
+      if (!hasState && screen !== "starter-screen") { note = "no run yet"; return badge(`Bot on - ${note}`); }
 
       if (hasState && Date.now() - lastActionAt >= 600) {
         const tmNote = handleTmModal();
@@ -414,6 +519,7 @@
         if (!node) return halt("no accessible map nodes");
         lastActionAt = Date.now();
         note = `map -> ${node.type} ${node.id}`;
+        pending = { id: node.id, key: window.__pokelikeBrain ? window.__pokelikeBrain.nodeKey(node.type, tmWouldHelp()) : node.type, before: snapTeam(), at: Date.now() };
         Promise.resolve(onNodeClick(node)).catch(e => console.warn("[Pokelike Bot] onNodeClick error", e));
       } else if (screen === "battle-screen") {
         note = "battle running";
@@ -451,14 +557,20 @@
         else if (idleFor > 4000) return learn(screen);
         else note = `${screen}: looking`;
       }
-      badge(`Bot on (v${VERSION}) - badges ${badges}/${targetBadges()}, defeats ${defeats}\n${note}\nHP ${(hpRatio() * 100) | 0}%`);
+      const learned = window.__pokelikeBrain ? window.__pokelikeBrain.raw() : null;
+      badge(`Bot on (v${VERSION}) - badges ${badges}/${targetBadges()}, defeats ${defeats}\n${note}\nHP ${(hpRatio() * 100) | 0}%` +
+        (learned ? `\n${brain() ? "learning" : "fixed rules"}: ${learned.fights} fights, ${learned.runs.n} runs` : ""));
     }
 
     return {
-      start() { if (running) return; running = true; installFightLogger(); lastChangeAt = Date.now(); console.log(`[Pokelike Bot] v${VERSION} started`); timer = setTimeout(tick, 200); },
+      start() {
+        if (running) return; running = true; installFightLogger();
+        try { const used = window.__pokelikeBrain?.backfill(loadFights(), typeMult); if (used) console.log(`[Pokelike Bot] learned from ${used} earlier fight(s)`); } catch (_) {} lastChangeAt = Date.now(); console.log(`[Pokelike Bot] v${VERSION} started`); timer = setTimeout(tick, 200); },
       stop(reason = "disabled") { running = false; removeFightLogger(); clearTimeout(timer); document.getElementById("pokelike-bot-badge")?.remove(); console.log(`[Pokelike Bot] ${reason}`); },
       fights() { return window.__pokelikeBotFights || loadFights(); },
       clearFights() { window.__pokelikeBotFights = []; localStorage.removeItem(FIGHTS_KEY); },
+      brain() { return window.__pokelikeBrain?.summary(); },
+      resetBrain() { window.__pokelikeBrain?.reset(); },
       status() { return { running, screen: screenId(), note, badges: state?.badges, target: targetBadges() }; }
     };
   }

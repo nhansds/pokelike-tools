@@ -10,6 +10,7 @@ async function applyStateToTab(tabId, url, state) {
   if (!tabId || !isPokelikeUrl(url)) return;
   await injectFile(tabId, state.enabled ? "patch.js" : "unpatch.js");
   await injectFile(tabId, state.shinyHunt ? "shiny_hunt.js" : "shiny_stop.js");
+  if (state.bot) await injectFile(tabId, "bot_brain.js");
   await injectFile(tabId, state.bot ? "bot_play.js" : "bot_stop.js");
 }
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
@@ -32,7 +33,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (message.type === "EXPORT_FIGHTS") {
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
       if (!tab?.id || !isPokelikeUrl(tab.url)) return sendResponse({ error: "Open pokelike.xyz" });
-      const [res] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: () => localStorage.getItem("pokelikeBotFights") || "[]" });
+      const [res] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, world: "MAIN", func: () => JSON.stringify({
+        fights: JSON.parse(localStorage.getItem("pokelikeBotFights") || "[]"),
+        brain: window.__pokelikeBrain ? window.__pokelikeBrain.summary() : JSON.parse(localStorage.getItem("pokelikeBotBrain") || "null")
+      }) });
       return sendResponse({ ok: true, data: res?.result || "[]" });
     }
     if (message.type === "RESET_SHINY_COUNTER" || message.type === "DEBUG_SHINY") {
