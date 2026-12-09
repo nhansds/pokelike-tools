@@ -236,14 +236,18 @@
     const bossFoes = boss ? nodeFoes(boss, b) : null;
     const bossX = bossFoes ? foesFight(bossFoes, true) : null;
     const bossHealedX = bossFoes ? foesFight(bossFoes, true, true) : null;
+    let sim = null, simHealed = null;
+    try { sim = simulateGym(bossFoes, false); simHealed = simulateGym(bossFoes, true); } catch (e) { console.warn("[Pokelike Bot] gym simulation failed", e); }
     return {
       avgLevel: alive.length ? alive.reduce((s, m) => s + m.level, 0) / alive.length : 5,
       hpMean: team.length ? team.reduce((s, m) => s + (m.maxHp ? Math.max(0, m.currentHp) / m.maxHp : 1), 0) / team.length : 1,
       canTm: tmWouldHelp(),
       teamSize: team.length,
       teamRoom: (state.maxTeamSize || 6) - team.length,
-      pBoss: bossX ? b.predictWin(bossX) : 0.5,
-      pBossHealed: bossHealedX ? b.predictWin(bossHealedX) : null,
+      // Use the more careful of the learned model and the fight simulation.
+      pBoss: Math.min(bossX ? b.predictWin(bossX) : 0.5, sim ? sim.p : 1),
+      pBossHealed: bossHealedX ? Math.min(b.predictWin(bossHealedX), simHealed ? simHealed.p : 1) : (simHealed ? simHealed.p : null),
+      sim,
       fainted: team.filter(m => !(m.currentHp > 0)).length
     };
   }
@@ -277,7 +281,7 @@
       if (gym && gym.team.length) {
         const top = Math.max(...gym.team.map(f => f.level || 1));
         const scale = (lvl || top) / top;
-        return gym.team.map(f => ({ types: f.types, level: Math.max(1, Math.round((f.level || top) * scale)) }));
+        return gym.team.map(f => ({ types: f.types, level: Math.max(1, Math.round((f.level || top) * scale)), baseStats: f.baseStats, speciesId: f.speciesId, name: f.name, moveTier: gym.moveTier }));
       }
       return lvl ? Array.from({ length: b ? b.foesFor("boss") : 2 }, () => ({ types: [], level: lvl })) : null;
     }
@@ -318,6 +322,67 @@
     return window.__pokelikeBrain.features({ mine, enemy: foes.map(f => ({ ...f, hpFrac: 1, move: null })), boss }, typeMult);
   }
 
+  // ---- Gym fight simulation ----
+  // Plays the fight out: our living Pokemon (best lead first, then team order) against the gym's team one by one,
+  // with real stats, levels, types, current HP and each side's move (the game's own move picker for theirs).
+  // Simplified damage formula, no crits/status/items. Returns a win chance from how much HP each side has left.
+  const statAt = (base, lv) => Math.floor((2 * (base || 50) * lv) / 100) + 5;
+  const hpAt = (base, lv) => Math.floor((2 * (base || 50) * lv) / 100) + lv + 10;
+  function simMove(m) {
+    try { const mv = getMoveForPokemon(m); if (mv && Number(mv.power) > 0) return mv; } catch (_) {}
+    return { type: (m.types || ["Normal"])[0], power: 50, isSpecial: false };
+  }
+  function foeMove(f) {
+    try {
+      if (typeof getBestMove === "function" && f.baseStats) {
+        const mv = getBestMove(f.types || ["Normal"], f.baseStats, f.speciesId, f.moveTier || 0, null);
+        if (mv && Number(mv.power) > 0) return mv;
+      }
+    } catch (_) {}
+    return { type: (f.types || ["Normal"])[0], power: 55 + 20 * (f.moveTier || 0), isSpecial: false };
+  }
+  function hitDamage(att, def, mv) {
+    const A = statAt(mv.isSpecial ? (att.bs.special) : att.bs.atk, att.level);
+    const D = statAt(mv.isSpecial ? (def.bs.spdef || def.bs.special) : def.bs.def, def.level);
+    const eff = (def.types || []).reduce((x, d) => x * typeMult(mv.type, d), 1);
+    const stab = (att.types || []).includes(mv.type) ? 1.5 : 1;
+    return ((((2 * att.level) / 5 + 2) * Number(mv.power) * A / Math.max(D, 1)) / 50 + 2) * stab * eff;
+  }
+  function simulateGym(foes, healed) {
+    if (!foes || !foes.length || !foes[0].baseStats) return null;
+    const team = (state.team || []).filter(Boolean);
+    const lead = bestLead(foes, healed).idx;
+    const order = [lead, ...team.map((_, i) => i).filter(i => i !== lead)];
+    const ours = order.map(i => team[i]).filter(m => healed || m.currentHp > 0).map(m => {
+      const bs = m.baseStats || {};
+      const max = m.maxHp || hpAt(bs.hp, m.level);
+      return { name: m.name, level: m.level, types: m.types || [], bs, mv: simMove(m), hp: healed ? max : Math.max(0, m.currentHp), max };
+    });
+    const theirs = foes.map(f => {
+      const bs = { ...f.baseStats, spdef: f.baseStats.spdef || f.baseStats.special };
+      const max = hpAt(bs.hp, f.level);
+      return { name: f.name, level: f.level, types: f.types || [], bs, mv: foeMove(f), hp: max, max };
+    });
+    if (!ours.length) return { p: 0, ours: [], theirs: theirs.map(t => t.name) };
+    let i = 0, j = 0, turns = 0;
+    while (i < ours.length && j < theirs.length && turns++ < 500) {
+      const a = ours[i], d = theirs[j];
+      const aFirst = statAt(a.bs.speed, a.level) >= statAt(d.bs.speed, d.level);
+      const order2 = aFirst ? [[a, d], [d, a]] : [[d, a], [a, d]];
+      for (const [x, y] of order2) {
+        if (x.hp <= 0 || y.hp <= 0) continue;
+        y.hp -= Math.max(1, hitDamage(x, y, x.mv));
+      }
+      if (a.hp <= 0) i++;
+      if (d.hp <= 0) j++;
+    }
+    const left = arr => arr.reduce((t, x) => t + Math.max(0, x.hp) / x.max, 0) / arr.length;
+    const margin = left(ours) * (ours.length / Math.max(team.length, 1)) - left(theirs);
+    // Fights are noisy (crits, misses, statuses): a narrow simulated win is far from certain.
+    const p = 1 / (1 + Math.exp(-8 * (margin + (j >= theirs.length ? 0.05 : -0.05))));
+    return { p, won: j >= theirs.length, margin, ours: ours.map(o => `${o.name} ${Math.max(0, Math.round(100 * o.hp / o.max))}%`), theirs: theirs.map(t => `${t.name} ${Math.max(0, Math.round(100 * t.hp / t.max))}%`) };
+  }
+
   function pickNodeLearned(b) {
     const nodes = getAccessibleNodes(state.map);
     if (!nodes.length) return null;
@@ -334,7 +399,7 @@
       const ev = b.evaluate({ type: n.type, fightX }, ctx);
       return { n, ev, s: ev.score + Math.random() * 0.5 };
     }).sort((a, z) => z.s - a.s);
-    console.log(`[Pokelike Bot] route (gym win ${(ctx.pBoss * 100).toFixed(0)}%, HP ${(ctx.hpMean * 100).toFixed(0)}%) -> ` +
+    console.log(`[Pokelike Bot] route (gym win ${(ctx.pBoss * 100).toFixed(0)}%${ctx.sim ? ` [sim: ${ctx.sim.ours.join(", ")} vs ${ctx.sim.theirs.join(", ")}]` : ""}, HP ${(ctx.hpMean * 100).toFixed(0)}%) -> ` +
       rows.map(r => `${r.n.type} ${r.n.id}: ${r.ev.score.toFixed(1)}${r.ev.pWin != null ? ` win ${(r.ev.pWin * 100).toFixed(0)}%` : ""}`).join(" | ") + ` => ${rows[0].n.type}`);
     return rows[0].n;
   }
@@ -350,7 +415,7 @@
         : state.gen2Mode ? (typeof JOHTO_GYM_LEADERS !== "undefined" ? JOHTO_GYM_LEADERS : null)
         : state.gen5Mode ? null
         : (typeof GYM_LEADERS !== "undefined" ? GYM_LEADERS : null);
-      return (Array.isArray(list) ? list : []).map(g => ({ type: g.type, team: (g.team || []).map(m => ({ types: m.types || [], level: m.level })) }));
+      return (Array.isArray(list) ? list : []).map(g => ({ type: g.type, moveTier: g.moveTier, team: (g.team || []).map(m => ({ types: m.types || [], level: m.level, baseStats: m.baseStats || null, speciesId: m.speciesId, name: m.name })) }));
     } catch (_) { return []; }
   }
   // The gym leader at the end of the current map (null in modes whose gym list we can't read).
@@ -1021,7 +1086,7 @@
       clearFights() { window.__pokelikeBotFights = []; localStorage.removeItem(FIGHTS_KEY); },
       brain() { return window.__pokelikeBrain?.summary(); },
       resetBrain() { window.__pokelikeBrain?.reset(); },
-      plan() { try { const p = gymPlan(); return { gym: p.gym && p.gym.type, team: (state.team || []).map((m, i) => ({ name: m.name, ...p.rows[i] })) }; } catch (e) { return String(e); } },
+      plan() { try { const p = gymPlan(); const bf = bossNode() && nodeFoes(bossNode(), window.__pokelikeBrain); return { gym: p.gym && p.gym.type, sim: simulateGym(bf, false), simHealed: simulateGym(bf, true), team: (state.team || []).map((m, i) => ({ name: m.name, ...p.rows[i] })) }; } catch (e) { return String(e); } },
       status() { return { running, screen: screenId(), note, badges: state?.badges, target: targetBadges() }; }
     };
   }
