@@ -66,6 +66,9 @@ the best holder and usable items are used right away (Sacred Ash is kept until s
 Item, TM and Move Tutor choices plan around **the next gym's real team** (the game's own gym leader data):
 each Pokémon's strength against it counts its move (power, STAB, type effectiveness, attack stat), its
 level against the gym's levels, and how hard the gym's types hit it back. `__pokelikeBot.plan()` shows it.
+Before every fight node it **picks the lead** (with the game's own swap-lead action): the healthy
+Pokémon that does best against that fight's foes (the gym's real team, a trainer's types, or a wild
+Pokémon of that level). Route predictions assume that lead. The console logs each swap.
 Team-swap choices are left to you for now. It refuses to run in ranked mode or Soul Link.
 
 **It learns from its own games** (stored in this browser's `localStorage` on pokelike.xyz; the bot itself never uploads it):

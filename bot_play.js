@@ -233,17 +233,7 @@
     const team = (state.team || []).filter(Boolean);
     const alive = team.filter(m => m.currentHp > 0);
     const boss = bossNode();
-    let bossX = null;
-    if (boss) {
-      const gym = nextGym();
-      if (gym && gym.team.length) {
-        // The gym's real team and types; levels scaled to what the game says this boss node is.
-        const top = Math.max(...gym.team.map(f => f.level || 1));
-        const scale = (enemyLevelFor(boss) || top) / top;
-        const enemy = gym.team.map(f => ({ level: Math.max(1, Math.round((f.level || top) * scale)), types: f.types, hpFrac: 1, move: null }));
-        bossX = window.__pokelikeBrain.features({ mine: teamRows(), enemy, boss: true }, typeMult);
-      } else bossX = guessFight([], enemyLevelFor(boss), b.foesFor("boss"), true);
-    }
+    const bossX = boss ? foesFight(nodeFoes(boss, b), true) : null;
     return {
       avgLevel: alive.length ? alive.reduce((s, m) => s + m.level, 0) / alive.length : 5,
       hpMean: team.length ? team.reduce((s, m) => s + (m.maxHp ? Math.max(0, m.currentHp) / m.maxHp : 1), 0) / team.length : 1,
@@ -253,14 +243,81 @@
       pBoss: bossX ? b.predictWin(bossX) : 0.5
     };
   }
+  // ---- Lead choice: who should fight first ----
+  // Strength of one Pokemon against a list of foes [{ types, level }]: its move (power x STAB x effectiveness
+  // x attack stat) times how long it lasts (level squared vs the foes' level, divided by how hard their types hit it).
+  function strengthVs(m, foes, mv) {
+    if (!m) return 0;
+    if (mv === undefined) { try { mv = getMoveForPokemon(m); } catch (_) { mv = null; } }
+    const list = foes && foes.length ? foes : [{ types: [], level: m.level }];
+    const lvFoe = list.reduce((a, f) => a + (f.level || m.level || 1), 0) / list.length;
+    let dmg = 0.05;
+    if (mv && Number(mv.power) > 0) {
+      const st = m.baseStats || {};
+      const stat = (mv.isSpecial ? st.special : st.atk) || st.atk || st.special || 60;
+      const stab = (m.types || []).includes(mv.type) ? 1.5 : 1;
+      const eff = list.reduce((a, f) => a + (f.types || []).reduce((x, d) => x * typeMult(mv.type, d), 1), 0) / list.length;
+      dmg = Number(mv.power) * stab * eff * (stat / 60);
+    }
+    const hurt = list.reduce((a, f) => a + (f.types && f.types.length
+      ? Math.max(...f.types.map(t => (m.types || []).reduce((x, d) => x * typeMult(t, d), 1))) : 1), 0) / list.length;
+    const lv = (Math.max(m.level || 1, 1) / Math.max(lvFoe, 1)) ** 2;
+    return dmg * lv / Math.max(hurt, 0.25);
+  }
+  // The foes a map node will throw at us, or null for nodes without a fight.
+  function nodeFoes(n, b) {
+    if (!n) return null;
+    if (n.type === "boss") {
+      const gym = nextGym();
+      const lvl = enemyLevelFor(n);
+      if (gym && gym.team.length) {
+        const top = Math.max(...gym.team.map(f => f.level || 1));
+        const scale = (lvl || top) / top;
+        return gym.team.map(f => ({ types: f.types, level: Math.max(1, Math.round((f.level || top) * scale)) }));
+      }
+      return lvl ? Array.from({ length: b ? b.foesFor("boss") : 2 }, () => ({ types: [], level: lvl })) : null;
+    }
+    if (n.type === "trainer" || n.type === "battle") {
+      const lvl = enemyLevelFor(n);
+      if (!lvl) return null;
+      const types = n.type === "trainer" ? (trainerTypes(n) || []) : [];
+      return Array.from({ length: n.type === "trainer" ? (b ? b.foesFor("trainer") : 2) : 1 }, () => ({ types, level: lvl }));
+    }
+    return null;
+  }
+  // Best team slot to lead against these foes. Prefers healthy Pokemon; returns { idx, gain } where gain is
+  // how much stronger that lead is than the current one.
+  function bestLead(foes) {
+    const team = (state.team || []).filter(Boolean);
+    const alive = team.map((m, i) => ({ m, i })).filter(x => x.m.currentHp > 0);
+    if (!alive.length) return { idx: 0, gain: 1 };
+    const hp = m => (m.maxHp ? m.currentHp / m.maxHp : 1);
+    const healthy = alive.filter(x => hp(x.m) >= 0.4);
+    const pool = healthy.length ? healthy : alive;
+    const score = x => strengthVs(x.m, foes) * (0.4 + 0.6 * hp(x.m));
+    const best = pool.reduce((a, x) => (score(x) > score(a) ? x : a), pool[0]);
+    const cur = alive[0];
+    return { idx: best.i, gain: score(best) / Math.max(score(cur), 1e-6), name: best.m.name, cur: cur.m.name };
+  }
+  // Team rows with the given slot moved to the front (to predict a fight with that lead).
+  function teamRowsLed(idx) {
+    const rows = teamRows();
+    if (!(idx > 0) || idx >= rows.length) return rows;
+    const r = rows.slice(); const [x] = r.splice(idx, 1); r.unshift(x); return r;
+  }
+  function foesFight(foes, boss) {
+    if (!foes || !foes.length) return null;
+    const lead = bestLead(foes);
+    return window.__pokelikeBrain.features({ mine: teamRowsLed(lead.idx), enemy: foes.map(f => ({ ...f, hpFrac: 1, move: null })), boss }, typeMult);
+  }
+
   function pickNodeLearned(b) {
     const nodes = getAccessibleNodes(state.map);
     if (!nodes.length) return null;
     const ctx = decisionContext(b);
     const rows = nodes.map(n => {
       let fightX = null;
-      if (n.type === "trainer") fightX = guessFight(trainerTypes(n), enemyLevelFor(n), b.foesFor("trainer"), false);
-      else if (n.type === "battle") fightX = guessFight([], enemyLevelFor(n), b.foesFor("battle"), false);
+      if (n.type === "trainer" || n.type === "battle") fightX = foesFight(nodeFoes(n, b), false);
       const ev = b.evaluate({ type: n.type, fightX }, ctx);
       return { n, ev, s: ev.score + Math.random() * 0.5 };
     }).sort((a, z) => z.s - a.s);
@@ -289,17 +346,6 @@
     if (!gyms.length) return null;
     return gyms[Math.min(Math.max(state.currentMap || 0, 0), gyms.length - 1)] || null;
   }
-  // Damage of a move against the next gym's team (average over its Pokemon): power x STAB x type effectiveness
-  // x the attacking stat. Without gym data: neutral targets.
-  function moveVsGym(m, mv, gym) {
-    if (!mv || !(Number(mv.power) > 0)) return 0.05;
-    const stats = m.baseStats || {};
-    const stat = (mv.isSpecial ? stats.special : stats.atk) || stats.atk || stats.special || 60;
-    const stab = (m.types || []).includes(mv.type) ? 1.5 : 1;
-    const foes = gym && gym.team.length ? gym.team : [{ types: [] }];
-    const eff = foes.reduce((s, f) => s + (f.types || []).reduce((a, d) => a * typeMult(mv.type, d), 1), 0) / foes.length;
-    return Number(mv.power) * stab * eff * (stat / 60);
-  }
   // The move this Pokemon would have one tier up (the game's own move picker), or null.
   function nextTierMove(m) {
     try {
@@ -312,18 +358,11 @@
   function gymPlan() {
     const team = (state.team || []).filter(Boolean);
     const gym = nextGym();
-    const leadIdx = team.findIndex(m => m.currentHp > 0);
-    const lead = team[leadIdx] || team[0];
-    const foes = gym && gym.team.length ? gym.team : [];
-    const gymLevel = foes.length ? foes.reduce((a, f) => a + (f.level || 1), 0) / foes.length : (lead?.level || 5);
-    // Level matters twice: stats grow with level, so a higher level both hits harder and lasts longer
-    // (strength ~ level squared, relative to the gym). Being hit super-effectively by the gym's types costs the same way.
-    const staying = m => {
-      const lv = (Math.max(m.level || 1, 1) / Math.max(gymLevel, 1)) ** 2;
-      const hurt = foes.length ? foes.reduce((a, f) => a + Math.max(...(f.types.length ? f.types : ["Normal"]).map(t => (m.types || []).reduce((x, d) => x * typeMult(t, d), 1))), 0) / foes.length : 1;
-      return lv / Math.max(hurt, 0.25);
-    };
-    const cur = team.map(m => { let mv = null; try { mv = getMoveForPokemon(m); } catch (_) {} return moveVsGym(m, mv, gym) * staying(m); });
+    const boss = bossNode();
+    const foes = (boss && nodeFoes(boss, window.__pokelikeBrain)) || (gym ? gym.team : []);
+    // The bot leads the gym fight with its best answer, so that Pokemon is the one that matters most.
+    const leadIdx = bestLead(foes).idx;
+    const cur = team.map(m => strengthVs(m, foes));
     const best = Math.max(...cur, 0.05);
     const tm = window.__pokelikeBrain ? window.__pokelikeBrain.tierMult() : 1.4;
     return { gym, rows: team.map((m, i) => {
@@ -332,7 +371,7 @@
       let tmTiers = 0;
       if (m.currentHp > 0 && tierOf(m) < 2) {
         const nm = nextTierMove(m);
-        const after = nm ? moveVsGym(m, nm, gym) * staying(m) : cur[i] * tm;
+        const after = nm ? strengthVs(m, foes, nm) : cur[i] * tm;
         tmTiers = Math.max(0, Math.log(Math.max(after, 0.05) / Math.max(cur[i], 0.05)) / Math.log(tm));
         // the upgraded move counts with its own matchup, not the old one
         tmTiers *= Math.max(after, 0.05) / Math.max(best, after);
@@ -508,6 +547,7 @@
     let lastActionAt = 0;
     let note = "starting";
     let defeats = 0;
+    let chosen = null; // node picked before a lead swap
     let pending = null; // node the bot (or you) entered, waiting to see what it gave
     let countedDefeat = false;
 
@@ -825,8 +865,23 @@
         }
         const bagNote = manageBag();
         if (bagNote) { note = bagNote; return badge(`Bot on (v${VERSION}) - ${note}`); }
-        const node = pickNode();
+        // Re-use the node chosen before a lead swap, so the swap and the click go together.
+        let node = chosen && Date.now() - chosen.at < 5000 && getAccessibleNodes(state.map).find(n => n.id === chosen.id) || pickNode();
+        chosen = null;
         if (!node) return halt("no accessible map nodes");
+        const foes = nodeFoes(node, window.__pokelikeBrain);
+        if (foes && typeof swapPartyLeadWith === "function") {
+          const lead = bestLead(foes);
+          if (lead.idx > 0 && lead.gain > 1.1) {
+            swapPartyLeadWith(lead.idx);
+            chosen = { id: node.id, at: Date.now() };
+            lastActionAt = Date.now();
+            const what = node.type === "boss" ? `gym (${nextGym()?.type || "?"})` : node.type === "trainer" ? `trainer (${(foes[0].types || []).join("/") || "?"})` : "wild battle";
+            console.log(`[Pokelike Bot] lead for ${what}: ${lead.name} instead of ${lead.cur} (x${lead.gain.toFixed(2)} stronger)`);
+            note = `lead -> ${lead.name} for ${what}`;
+            return badge(`Bot on (v${VERSION}) - ${note}`);
+          }
+        }
         lastActionAt = Date.now();
         defeats = 0; // the run is playing normally, so earlier defeats were ordinary losses, not a broken loop
         note = `map -> ${node.type} ${node.id}`;
