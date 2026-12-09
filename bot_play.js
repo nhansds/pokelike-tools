@@ -22,7 +22,8 @@
   const AVOID_TITLE_RE = /continue|ranked|endless|weekly|challenge|daily|soul|spire|pokechain|advent|league|tower|monotype|settings|patch|credits|account|sign|login|pokedex|hall|shop|profile|achiev/i;
   const AVOID_TRAINER_RE = /back|cancel|home|menu/i;
   const STARTER_KEY = "pokelikeBotStarter"; // change later via localStorage; default is for testing
-  const DEFAULT_STARTER = "Bulbasaur";
+  const DEFAULT_STARTERS = ["Charmander", "Squirtle"]; // one picked at random for each new run
+  let starterPick = null;
   // Screens where the human decides; the bot just waits and resumes when the screen changes.
   const HUMAN_SCREENS = new Set(["catch-screen", "item-screen", "swap-screen"]);
   const AUTO_CATCH_KEY = "pokelikeBotAutoCatch"; // set to "0" to choose catches yourself
@@ -1444,6 +1445,7 @@
       const hasState = typeof state === "object" && !!state;
 
       const screen = screenId();
+      if (screen !== "starter-screen") starterPick = null; // a fresh random pick at the next starter screen
       if (screen === "gameover-screen") {
         if (!countedDefeat) {
           countedDefeat = true; defeats++;
@@ -1559,7 +1561,8 @@
           console.log(`[Pokelike Bot] battle screen was still for ${(idleFor / 1000) | 0}s, clicked "${norm(btn.innerText).slice(0, 30)}"`);
         } else note = "battle running";
       } else if (screen === "starter-screen") {
-        const want = localStorage.getItem(STARTER_KEY) || DEFAULT_STARTER;
+        if (!starterPick) starterPick = localStorage.getItem(STARTER_KEY) || DEFAULT_STARTERS[Math.floor(Math.random() * DEFAULT_STARTERS.length)];
+        const want = starterPick;
         const cards = clickablesIn(document.getElementById(screen));
         const card = cards.find(el => new RegExp(want.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i").test(haystack(el)));
         if (card) { lastActionAt = Date.now(); clickEl(card); note = `starter: ${want}`; window.__pokelikeBrain?.newRun(); }
