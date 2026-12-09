@@ -180,7 +180,9 @@
   function typeMult(atk, def) {
     try {
       const v = TYPE_CHART?.[atk]?.[def];
-      return v === undefined ? 1 : v;
+      // The real game still lands "immune" hits (a Ghost move took Hoothoot from 38 to 8 HP; Morty's
+      // ghosts beat Noctowl), so an immunity only counts as a strong resistance.
+      return v === undefined ? 1 : v === 0 ? 0.25 : v;
     } catch (_) { return 1; }
   }
   // Best multiplier an attacker with these types can get against a (possibly dual-typed) defender.
@@ -676,6 +678,28 @@
     const worst = sims.reduce((a, x) => (x.margin < a.margin ? x : a), sims[0]);
     return { p: avg(x => x.p), won: avg(x => (x.won ? 1 : 0)) >= 0.5, wonShare: avg(x => (x.won ? 1 : 0)), margin: avg(x => x.margin), ours: worst.ours, theirs: worst.theirs, teams: sims.length };
   }
+  // Learned handicap: extra levels for foes the simulation keeps underrating. Per boss team (keyed by its
+  // last Pokemon, e.g. Morty's "Gengar@45") and a small one for every fight. Raised by losses the
+  // simulation called wins, lowered by wins it called losses.
+  const HANDICAP_KEY = "pokelikeBotHandicap";
+  let handicap = (() => { try { return JSON.parse(localStorage.getItem(HANDICAP_KEY)) || {}; } catch (_) { return {}; } })();
+  const aceKey = foes => { const f = foes && foes[foes.length - 1]; return f ? `${f.name}@${f.level}` : ""; };
+  function handicapFor(foes) { return (handicap["*"] || 0) + (handicap[aceKey(foes)] || 0); }
+  function learnHandicap(foes, boss, simP, won) {
+    if (simP == null) return;
+    const k = aceKey(foes), g = handicap["*"] || 0, h = handicap[k] || 0;
+    if (boss) {
+      if (!won && simP > 0.4) handicap[k] = Math.min(30, h + 3 + Math.round(8 * (simP - 0.4)));
+      else if (won && simP < 0.5) handicap[k] = Math.max(0, h - 2);
+      else if (won) handicap[k] = Math.max(0, h - 0.5);
+    }
+    if (!won && simP > 0.7) handicap["*"] = Math.min(8, g + 0.6);
+    else if (won && simP < 0.4) handicap["*"] = Math.max(0, g - 0.3);
+    else if (won) handicap["*"] = Math.max(0, g - 0.01);
+    try { localStorage.setItem(HANDICAP_KEY, JSON.stringify(handicap)); } catch (_) {}
+    console.log(`[Pokelike Bot] handicap now: all fights +${(handicap["*"] || 0).toFixed(1)} lv${boss ? `, ${k} +${(handicap[k] || 0).toFixed(1)} lv` : ""}`);
+  }
+  window.__pokelikeHandicap = { get: () => ({ ...handicap }), reset: () => { handicap = {}; localStorage.removeItem(HANDICAP_KEY); } };
   function simOnce(foes, healed, order) {
     if (!foes || !foes.length) return null;
     foes = foes.map(f => (f.baseStats ? f : { ...f, baseStats: DEFAULT_BS, types: f.types && f.types.length ? f.types : ["Normal"] }));
@@ -685,10 +709,12 @@
       const max = m.maxHp || hpAt(bs.hp, m.level);
       return { name: m.name, level: m.level, types: m.types || [], bs, mv: simMove(m), hp: healed ? max : Math.max(0, m.currentHp), max };
     });
+    const extra = handicapFor(foes);
     const theirs = foes.map(f => {
       const bs = { ...f.baseStats, spdef: f.baseStats.spdef || f.baseStats.special };
-      const max = hpAt(bs.hp, f.level);
-      return { name: f.name, level: f.level, types: f.types || [], bs, mv: foeMove(f), hp: max, max };
+      const lv = f.level + extra;
+      const max = hpAt(bs.hp, lv);
+      return { name: f.name, level: lv, types: f.types || [], bs, mv: foeMove(f), hp: max, max };
     });
     if (!ours.length) return { p: 0, ours: [], theirs: theirs.map(t => t.name) };
     let i = 0, j = 0, turns = 0;
@@ -797,7 +823,7 @@
     const best = bestOrder(foes, false);
     const sim = best && best.order ? simOnce(foes, false, best.order) : null;
     if (!sim) return null;
-    return sim.won ? null : Math.min(1, sim.p + 0.25);
+    return sim.won ? Math.min(1, sim.p + 0.1) : Math.min(1, sim.p + 0.25);
   }
   function nodeFightEstimate(n, b) {
     let foes = null, fightX = null, pCap = null;
@@ -1246,6 +1272,8 @@
         entry.xv = 3;
         try { entry.x = b ? b.features({ mine: teamRows(), enemy: (enemyTeam || []).map(rowOf), boss: !!rest[0] }, typeMult) : null; } catch (_) { entry.x = null; }
         if (b && entry.x) { entry.pWin = b.predictWin(entry.x); b.recordFoes(state.currentNode?.type || "battle", (enemyTeam || []).length); }
+        const foeRows = (enemyTeam || []).map(m => ({ name: m.name, level: m.level, types: m.types || [], baseStats: m.baseStats, speciesId: m.speciesId, moveTier: m.moveTier, heldItem: m.heldItem, move: (() => { try { return getMoveForPokemon(m); } catch (_) { return null; } })() }));
+        try { const sim = simulateGym(foeRows.filter(f => f.baseStats), false); entry.simP = sim ? Math.round(sim.p * 1000) / 1000 : null; } catch (_) {}
         window.__pokelikeBotFights.push(entry);
         if (entry.boss) rememberJohtoElite(entry.label, enemyTeam);
         saveFights();
@@ -1255,6 +1283,7 @@
           try {
             entry.result = result; entry.mineAfter = (state.team || []).map(m => `${m.name} ${m.currentHp}/${m.maxHp}`); saveFights();
             if (entry.x && window.__pokelikeBrain) window.__pokelikeBrain.learnFight(entry.x, result === "win");
+            try { learnHandicap(foeRows, entry.boss, entry.simP, result === "win"); } catch (_) {}
             console.log(`[Pokelike Bot] fight result: ${result}${entry.pWin != null ? ` (predicted win ${(entry.pWin * 100).toFixed(0)}%)` : ""}`);
           } catch (_) {}
           return cb.apply(this, a);
