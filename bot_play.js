@@ -217,9 +217,23 @@
 
   // ---- Learned decisions ----
   // Game objects -> plain rows the brain understands.
+  // Older log entries have no base stats: look the species up in the game's Pokedex by name (read-only).
+  function withBaseStats(fights) {
+    let byName = null;
+    try {
+      const dex = window.__POKEDEX__;
+      if (dex && typeof dex === "object") {
+        byName = {};
+        for (const e of Object.values(dex)) if (e && e.name && e.baseStats) byName[String(e.name).toLowerCase()] = e.baseStats;
+      }
+    } catch (_) {}
+    if (!byName || !Array.isArray(fights)) return fights;
+    const fill = r => (r && !r.baseStats && r.name && byName[String(r.name).toLowerCase()] ? { ...r, baseStats: byName[String(r.name).toLowerCase()] } : r);
+    return fights.map(f => ({ ...f, mine: (f.mine || []).map(fill), enemy: (f.enemy || []).map(fill) }));
+  }
   function rowOf(m) {
     let move = null;
-    try { const mv = getMoveForPokemon(m); if (mv && typeof mv.type === "string") move = { type: mv.type, power: Number(mv.power) || 0 }; } catch (_) {}
+    try { const mv = getMoveForPokemon(m); if (mv && typeof mv.type === "string") move = { type: mv.type, power: Number(mv.power) || 0, isSpecial: typeof mv.isSpecial === "boolean" ? mv.isSpecial : undefined }; } catch (_) {}
     return { level: m.level, types: m.types || [], hpFrac: m.maxHp ? Math.max(0, m.currentHp) / m.maxHp : 1, move, baseStats: m.baseStats || null };
   }
   const teamRows = () => (state.team || []).filter(Boolean).map(rowOf);
@@ -618,14 +632,14 @@
     window.__pokelikeBotFights = loadFights();
     window.runBattleScreen = function (enemyTeam, ...rest) {
       try {
-        const row = m => ({ name: m.name, level: m.level, types: m.types || [], hp: m.maxHp, hpFrac: m.maxHp ? Math.round(Math.max(0, m.currentHp) / m.maxHp * 100) / 100 : 1, baseStats: m.baseStats || null, move: (() => { try { const mv = getMoveForPokemon(m); return mv ? { name: mv.name, type: mv.type, power: mv.power } : null; } catch (_) { return null; } })() });
+        const row = m => ({ name: m.name, level: m.level, types: m.types || [], hp: m.maxHp, hpFrac: m.maxHp ? Math.round(Math.max(0, m.currentHp) / m.maxHp * 100) / 100 : 1, baseStats: m.baseStats || null, move: (() => { try { const mv = getMoveForPokemon(m); return mv ? { name: mv.name, type: mv.type, power: mv.power, isSpecial: mv.isSpecial } : null; } catch (_) { return null; } })() });
         const entry = {
           t: new Date().toISOString(), map: state.currentMap, node: state.currentNode?.type,
           label: typeof rest[3] === "string" ? rest[3] : "", boss: !!rest[0],
           enemy: (enemyTeam || []).map(row), mine: (state.team || []).map(row), result: "pending"
         };
         const b = window.__pokelikeBrain;
-        entry.xv = 2;
+        entry.xv = 3;
         try { entry.x = b ? b.features({ mine: teamRows(), enemy: (enemyTeam || []).map(rowOf), boss: !!rest[0] }, typeMult) : null; } catch (_) { entry.x = null; }
         if (b && entry.x) { entry.pWin = b.predictWin(entry.x); b.recordFoes(state.currentNode?.type || "battle", (enemyTeam || []).length); }
         window.__pokelikeBotFights.push(entry);
@@ -1117,7 +1131,7 @@
     return {
       start() {
         if (running) return; running = true; installFightLogger();
-        try { const used = window.__pokelikeBrain?.backfill(loadFights(), typeMult); if (used) console.log(`[Pokelike Bot] learned from ${used} earlier fight(s)`); } catch (_) {} lastChangeAt = Date.now(); console.log(`[Pokelike Bot] v${VERSION} started`); timer = setTimeout(tick, 200); },
+        try { const used = window.__pokelikeBrain?.backfill(withBaseStats(loadFights()), typeMult); if (used) console.log(`[Pokelike Bot] learned from ${used} earlier fight(s)`); } catch (_) {} lastChangeAt = Date.now(); console.log(`[Pokelike Bot] v${VERSION} started`); timer = setTimeout(tick, 200); },
       stop(reason = "disabled") { running = false; removeFightLogger(); clearTimeout(timer); document.getElementById("pokelike-bot-badge")?.remove(); console.log(`[Pokelike Bot] ${reason}`); },
       fights() { return window.__pokelikeBotFights || loadFights(); },
       clearFights() { window.__pokelikeBotFights = []; localStorage.removeItem(FIGHTS_KEY); },

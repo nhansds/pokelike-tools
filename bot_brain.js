@@ -14,13 +14,13 @@
   const VERSION = 1;
 
   // Feature order: bias, log level ratio, log our offense, log enemy offense, hp (0 = full), log team-size ratio, boss.
-  const FEATURES = ["bias", "level", "ourOffense", "enemyOffense", "hp", "size", "boss"];
+  const FEATURES = ["bias", "level", "ourOffense", "enemyOffense", "hp", "size", "boss", "speed"];
   // Priors: level counts on both sides (damage dealt and bulk), so about twice a pure damage multiplier.
   // Level difference weighs heavily: in this game levels decide most fights.
-  const PRIOR_W = [2.5, 12, 4, -4, 2.5, -0.8, -0.6];
+  const PRIOR_W = [2.5, 12, 4, -4, 2.5, -0.8, -0.6, 1];
   // Version of the fight features. When it changes, the fight weights restart from the priors and are
   // retrained from the saved fight log (node, item and catch learning is kept).
-  const FEAT_V = 2;
+  const FEAT_V = 3;
   const LR = 0.05;        // learning rate per fight
   const L2 = 0.02;        // pull toward the prior, so a few odd fights can't wreck the model
 
@@ -61,7 +61,8 @@
     try {
       const raw = storage()?.getItem(KEY);
       const b = raw ? JSON.parse(raw) : null;
-      if (b && b.v === VERSION && Array.isArray(b.w) && b.w.length === PRIOR_W.length) {
+      if (b && b.v === VERSION && Array.isArray(b.w)) {
+        if (b.w.length !== PRIOR_W.length) b.featV = 0; // new feature added: retrain the fight weights below
         // Saved learning from before levels were weighted up: start the level weight at least at the new prior.
         if (!b.levelPrior2) { b.w[1] = Math.max(b.w[1], PRIOR_W[1]); b.levelPrior2 = true; }
         if (b.featV !== FEAT_V) { b.w = PRIOR_W.slice(); b.fights = 0; b.wins = 0; b.backfilled = false; b.featV = FEAT_V; }
@@ -95,10 +96,36 @@
     return Math.max(Math.max(...own.map(t => (t ? hit(t) : 1))) * 1.5, 0.05);
   }
 
-  function power(m) {
-    const bs = m && m.baseStats && typeof m.baseStats === "object" ? Object.values(m.baseStats).filter(v => typeof v === "number" && v > 0) : [];
-    const base = bs.length ? bs.reduce((a, v) => a + v, 0) / bs.length : 65;
-    return base * Math.max(m && m.level || 1, 1) / 50 + 5;
+  // The game's stat formula (checked against its catch screens): stat = floor(base*L/50) + 5,
+  // HP = floor(base*L/50) + L + 10. Unknown species count as base 65 in every stat.
+  function baseOf(m, k) {
+    const bs = m && m.baseStats && typeof m.baseStats === "object" ? m.baseStats : null;
+    let v = bs ? bs[k] : undefined;
+    if (k === "spdef" && !(v > 0) && bs) v = bs.special;
+    return typeof v === "number" && v > 0 ? v : 65;
+  }
+  function statOf(m, k) {
+    const L = Math.max(m && m.level || 1, 1);
+    const core = Math.floor(baseOf(m, k) * L / 50);
+    return k === "hp" ? core + L + 10 : core + 5;
+  }
+  // Is this Pokemon's attack special? Its move says so; otherwise its better attacking stat decides.
+  function isSpecial(m) {
+    if (m && m.move && typeof m.move.isSpecial === "boolean") return m.move.isSpecial;
+    return baseOf(m, "special") > baseOf(m, "atk");
+  }
+  // Damage per hit as a share of the defender's HP, before type and move power (those are other features).
+  function hitShare(att, def) {
+    const sp = isSpecial(att);
+    return (statOf(att, sp ? "special" : "atk") / statOf(def, sp ? "spdef" : "def")) / statOf(def, "hp");
+  }
+  // Stat duel: log of how much faster we chip them down than they chip us. Divided by 3 so it reads like a
+  // level ratio (attack, defense and HP all grow with level).
+  function duel(a, e) { return safeLog(hitShare(a, e) / hitShare(e, a)) / 3; }
+  // Who moves first: +1 clearly faster, -1 clearly slower.
+  function speedEdge(a, e) {
+    const sa = statOf(a, "speed"), se = statOf(e, "speed");
+    return Math.tanh(3 * (sa - se) / (sa + se));
   }
 
   function features({ mine, enemy, boss }, typeMult) {
@@ -110,12 +137,13 @@
     const lead = us[0];
     // Level strength, the way stats grow: about base * level / 50 + 5. At low levels the +5 dominates,
     // so a Lv6 starter is NOT three times a Lv2 Scyther, and strong species count for more.
-    const lv = safeLog(power(lead) / mean(them.map(power)));
+    const lv = mean(them.map(e => duel(lead, e)));
+    const spd = mean(them.map(e => speedEdge(lead, e)));
     const ours = safeLog(mean(them.map(e => offense(lead, e, typeMult))));
     const theirs = safeLog(mean(them.map(e => offense(e, lead, typeMult))));
     const hp = (lead.hpFrac == null ? 1 : lead.hpFrac) - 1;
     const size = safeLog(them.length / us.length);
-    return [1, lv, ours, theirs, hp, size, boss ? 1 : 0];
+    return [1, lv, ours, theirs, hp, size, boss ? 1 : 0, spd];
   }
 
   function predictWin(x) {
