@@ -344,8 +344,10 @@
     const fresh = (cand.types || []).filter(t => !teamTypes.has(t)).length;
     const dup = (cand.types || []).length - fresh;
     const learned = typeBonus(cand.types);
-    const score = potential + 1.2 * coverage + 0.6 * defense + 0.25 * fresh - 0.25 * dup + 2 * learned;
-    return { score, potential, coverage, defense, fresh, dup, learned };
+    // Carry power (fast + hard-hitting, see bot_play carryScore) matters most: one sweeper wins auto-battles.
+    const carry = Number(cand.carry) || 0;
+    const score = 0.5 * potential + 1.5 * carry + 1.0 * coverage + 0.5 * defense + 0.2 * fresh - 0.2 * dup + 2 * learned;
+    return { score, carry, potential, coverage, defense, fresh, dup, learned };
   }
   function recordCatch(name, types) {
     brain.runCatches = (brain.runCatches || []).concat(types || []);

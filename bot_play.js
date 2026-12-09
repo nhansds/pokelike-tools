@@ -384,7 +384,7 @@
   // last Pokemon swapped for the starter line that counters ours, evolved for that level. It is a boss-style
   // fight (losing ends the run) at the map's move tier, +4 levels on a win, and the whole team is healed
   // (fainted ones too) afterwards.
-  function dexEntry(id) {
+  function dexById(id) {
     try { const d = window.__POKEDEX__; return d ? d[id] || Object.values(d).find(e => e && e.speciesId === id) || null : null; } catch (_) { return null; }
   }
   function mapMoveTier() {
@@ -405,7 +405,7 @@
       const tier = mapMoveTier();
       const lv = l => { try { const v = typeof slEnemyLevel === "function" ? Number(slEnemyLevel(l)) : l; return v > 0 ? v : l; } catch (_) { return l; } };
       const row = (m, level) => {
-        const d = (!m.baseStats || !m.types) ? dexEntry(m.speciesId) : null;
+        const d = (!m.baseStats || !m.types) ? dexById(m.speciesId) : null;
         return { name: m.name || d?.name, types: m.types || d?.types || [], level, baseStats: m.baseStats || d?.baseStats || null, speciesId: m.speciesId, moveTier: tier };
       };
       const foes = enc.team.map(m => row(m, lv(m.level)));
@@ -980,7 +980,7 @@
       return 0.6 * attack + 0.25 * bulk;
     };
     const ranked = names.map(n => {
-      const r = b && team.length ? b.scoreCatch({ name: n, types: EEVEELUTIONS[n], bst: 525 }, team, gyms, next, typeMult) : { score: 0 };
+      const r = b && team.length ? b.scoreCatch({ name: n, types: EEVEELUTIONS[n], bst: 525, carry: carryScore(dexEntry(n)) }, team, gyms, next, typeMult) : { score: 0 };
       const stats = statBonus(n);
       return { n, types: r.score, stats, r: { ...r, score: r.score + stats } };
     }).sort((x, z) => z.r.score - x.r.score);
@@ -1152,6 +1152,34 @@
     try { const v = Number(finalEvoBst(speciesId)); if (v > 0) return v; } catch (_) {}
     return 450;
   }
+  // "Carry" power: can this Pokemon sweep on its own? In an auto-battle that means a big attacking stat
+  // (the better of Attack and Special) and high Speed, so it hits first and hard. Espeon (Sp.Atk 130,
+  // Speed 110) is near the top; Shuckle (Attack 10, Speed 5) or Slowbro (Speed 30) near the bottom.
+  // Mostly the final form (levels come fast), partly the form it is now.
+  function carryOf(bs) {
+    if (!bs) return 0;
+    const off = Math.max(Number(bs.atk) || 0, Number(bs.special) || 0), spd = Number(bs.speed) || 0;
+    return Math.max(-2, Math.min(2.5, (off - 80) / 40 + (spd - 70) / 40));
+  }
+  function statsOf(id) {
+    let e = null;
+    try { e = typeof getStaticPokedexEntry === "function" ? getStaticPokedexEntry(id) : null; } catch (_) {}
+    if (!e || !e.baseStats) e = window.__POKEDEX__?.[id] || e;
+    return e && e.baseStats ? e.baseStats : null;
+  }
+  function carryScore(dex) {
+    if (!dex) return 0;
+    const now = dex.baseStats || statsOf(dex.id);
+    if (!now) return 0;
+    let fin = now;
+    try {
+      if (typeof resolveEvoForLevel === "function") {
+        const fid = resolveEvoForLevel(dex.id, 100);
+        if (typeof fid === "number" && fid !== dex.id) fin = statsOf(fid) || now;
+      }
+    } catch (_) {}
+    return 0.35 * carryOf(now) + 0.65 * carryOf(fin);
+  }
   const cap = t => t.charAt(0).toUpperCase() + t.slice(1).toLowerCase();
   // The three cards on the catch screen: name, level, types (+ species data from the Pokedex).
   function catchCards() {
@@ -1162,7 +1190,7 @@
       let types = [...el.querySelectorAll(".type-badge")].map(b => cap(norm(b.innerText))).filter(Boolean);
       const dex = dexEntry(name);
       if (!types.length && dex) types = dex.types || [];
-      return { el, name, level, types, bst: dex ? finalBst(dex.id) : 450 };
+      return { el, name, level, types, bst: dex ? finalBst(dex.id) : 450, carry: carryScore(dex) };
     }).filter(c => c.name && c.types.length);
   }
 
@@ -1523,7 +1551,7 @@
       const next = Math.min(Math.max(state.currentMap || 0, 0) + (atElite() ? state.eliteIndex || 0 : 0), Math.max(gyms.length - 1, 0));
       const ranked = cards.map(c => ({ c, r: b.scoreCatch(c, team, gyms, next, typeMult) })).sort((x, y) => y.r.score - x.r.score);
       console.log(`[Pokelike Bot] catch (next gym: ${gyms[next]?.type || "?"}) -> ` + ranked.map(({ c, r }) =>
-        `${c.name} [${c.types.join("/")}] ${r.score.toFixed(2)} (potential ${r.potential.toFixed(2)}, coverage ${r.coverage.toFixed(2)}, defense ${r.defense.toFixed(2)}, learned ${r.learned.toFixed(2)})`).join(" | ") + ` => ${ranked[0].c.name}`);
+        `${c.name} [${c.types.join("/")}] ${r.score.toFixed(2)} (carry ${(r.carry || 0).toFixed(2)}, potential ${r.potential.toFixed(2)}, coverage ${r.coverage.toFixed(2)}, defense ${r.defense.toFixed(2)}, learned ${r.learned.toFixed(2)})`).join(" | ") + ` => ${ranked[0].c.name}`);
       const best = ranked[0];
       caughtAt = Date.now(); lastActionAt = Date.now();
       clickEl(best.c.el);
