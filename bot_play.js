@@ -164,7 +164,6 @@
         return halt(`reached ${badges} badge(s)`, "good");
       }
 
-      if (screen === "gameover-screen") return halt("game over (team lost)");
       if (screen === "win-screen") return halt("run won");
       if (SAFE_PAUSE_SCREENS.has(screen)) { note = "waiting for you to pick a starter"; return badge(`Bot on - ${note}`); }
 
@@ -183,6 +182,13 @@
         Promise.resolve(onNodeClick(node)).catch(e => console.warn("[Pokelike Bot] onNodeClick error", e));
       } else if (screen === "battle-screen") {
         note = "battle running";
+      } else if (screen === "gameover-screen") {
+        // Run ended: press Continue, then wait on the title/starter screens for the next run.
+        const items = clickablesIn(document.getElementById(screen));
+        const cont = items.find(el => /continue/i.test(norm(el.innerText)) || /continue/i.test(el.id)) || items.find(el => NEXT_BTN_RE.test(norm(el.innerText)));
+        if (cont) { lastActionAt = Date.now(); clickEl(cont); note = "run ended: continue"; }
+        else if (idleFor > 3000) return learn(screen);
+        else note = "run ended: looking for continue";
       } else if (screen === "swap-screen") {
         // Always decline swaps.
         const items = clickablesIn(document.getElementById(screen));
