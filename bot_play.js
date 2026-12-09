@@ -91,6 +91,9 @@
 
   // Any visible clickable on the page (pop-ups included) whose text or id matches; topmost first.
   function findButtonAnywhere(re) {
+    // Real buttons first (a clickable wrapper around the button would swallow it otherwise), then other clickables.
+    const btns = [...document.querySelectorAll("button,a,[role='button']")].filter(visible).filter(el => re.test(norm(el.innerText)) || re.test(el.id));
+    if (btns.length) return btns.sort((a, b) => Number(getComputedStyle(b).zIndex || 0) - Number(getComputedStyle(a).zIndex || 0))[0];
     const hits = clickablesIn(document.body).filter(el => re.test(norm(el.innerText)) || re.test(el.id));
     return hits.sort((a, b) => Number(getComputedStyle(b).zIndex || 0) - Number(getComputedStyle(a).zIndex || 0))[0] || null;
   }
@@ -676,7 +679,7 @@
       if (screen === "win-screen") return halt("run won");
       if (screen === "title-screen" || screen === "trainer-screen") {
         if (localStorage.getItem(AUTO_KEY) === "0") { note = "waiting for you to start a run"; return badge(`Bot on - ${note}`); }
-        if (defeats >= OPTIONS.maxAutoRuns) return halt(`${defeats} defeats in a row, stopping`);
+        if (defeats >= OPTIONS.maxAutoRuns) return halt(`${defeats} runs in a row ended before reaching the map, stopping`);
         if (Date.now() - lastActionAt < 800) return;
         const items = clickablesIn(document.getElementById(screen));
         const text = el => norm(el.innerText) + " " + el.id;
@@ -686,6 +689,13 @@
         if (pick) { lastActionAt = Date.now(); clickEl(pick); note = `${screen.replace("-screen", "")}: ${norm(pick.innerText).slice(0, 24) || pick.id || "clicked"}`; }
         else if (idleFor > 4000) return learn(screen);
         else note = `${screen.replace("-screen", "")}: looking for the new run button`;
+        return badge(`Bot on (v${VERSION}) - defeats ${defeats}\n${note}`);
+      }
+      if (screen === "gameover-screen" && Date.now() - lastActionAt >= 800) {
+        const cont = findButtonAnywhere(PLAY_AGAIN_RE) || findContinueAnywhere() || findButtonAnywhere(NEXT_BTN_RE) || findButtonAnywhere(/\b(title|menu|home|ok)\b/i);
+        if (cont) { lastActionAt = Date.now(); clickEl(cont); note = `run ended: ${norm(cont.innerText).slice(0, 20) || cont.id || "continue"}`; }
+        else if (idleFor > 4000) return learn(screen);
+        else note = "run ended: looking for Play Again";
         return badge(`Bot on (v${VERSION}) - defeats ${defeats}\n${note}`);
       }
       if (!hasState && screen !== "starter-screen") { note = "no run yet"; return badge(`Bot on - ${note}`); }
@@ -709,6 +719,7 @@
         const node = pickNode();
         if (!node) return halt("no accessible map nodes");
         lastActionAt = Date.now();
+        defeats = 0; // the run is playing normally, so earlier defeats were ordinary losses, not a broken loop
         note = `map -> ${node.type} ${node.id}`;
         pending = { id: node.id, key: window.__pokelikeBrain ? window.__pokelikeBrain.nodeKey(node.type, tmWouldHelp()) : node.type, before: snapTeam(), at: Date.now() };
         Promise.resolve(onNodeClick(node)).catch(e => console.warn("[Pokelike Bot] onNodeClick error", e));
