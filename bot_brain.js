@@ -49,7 +49,7 @@
   function storage() { try { return root.localStorage || null; } catch (_) { return null; } }
 
   function fresh() {
-    return { v: VERSION, w: PRIOR_W.slice(), fights: 0, wins: 0, nodes: {}, tier: { n: 0, logSum: 0 }, runs: { n: 0, badges: 0, deaths: 0 }, backfilled: false };
+    return { v: VERSION, w: PRIOR_W.slice(), fights: 0, wins: 0, nodes: {}, tier: { n: 0, logSum: 0 }, runs: { n: 0, badges: 0, deaths: 0 }, backfilled: false, types: {}, runCatches: [], catches: [] };
   }
 
   let brain = load();
@@ -84,10 +84,13 @@
     const us = (mine || []).filter(m => m && (m.hpFrac == null || m.hpFrac > 0));
     const them = (enemy || []).filter(Boolean);
     if (!us.length || !them.length) return null;
-    const lv = safeLog(mean(us.map(m => Math.max(m.level || 1, 1))) / mean(them.map(e => Math.max(e.level || 1, 1))));
-    const ours = safeLog(mean(us.map(m => mean(them.map(e => offense(m, e, typeMult))))));
-    const theirs = safeLog(mean(them.map(e => mean(us.map(m => offense(e, m, typeMult))))));
-    const hp = mean(us.map(m => (m.hpFrac == null ? 1 : m.hpFrac))) - 1;
+    // The lead (first healthy Pokemon) does the fighting; extra members count through the size feature.
+    // Averaging would make every fresh low-level catch look like the team got weaker.
+    const lead = us[0];
+    const lv = safeLog(Math.max(lead.level || 1, 1) / mean(them.map(e => Math.max(e.level || 1, 1))));
+    const ours = safeLog(mean(them.map(e => offense(lead, e, typeMult))));
+    const theirs = safeLog(mean(them.map(e => offense(e, lead, typeMult))));
+    const hp = (lead.hpFrac == null ? 1 : lead.hpFrac) - 1;
     const size = safeLog(them.length / us.length);
     return [1, lv, ours, theirs, hp, size, boss ? 1 : 0];
   }
@@ -159,6 +162,59 @@
     brain.runs.n++;
     if (result === "badge") brain.runs.badges++;
     if (result === "death") brain.runs.deaths++;
+    brain.types = brain.types || {};
+    for (const t of new Set(brain.runCatches || [])) {
+      const ts = brain.types[t] || (brain.types[t] = { runs: 0, badges: 0 });
+      ts.runs++;
+      if (result === "badge") ts.badges++;
+    }
+    brain.runCatches = [];
+    save();
+  }
+  function newRun() { brain.runCatches = []; save(); }
+
+  // ---- Catches ----
+  // How well runs that caught a type did compared with runs overall (shrunk toward 0 until there is data).
+  function typeBonus(types) {
+    const all = brain.runs.n ? brain.runs.badges / brain.runs.n : 0;
+    return mean((types || []).map(t => {
+      const ts = (brain.types || {})[t];
+      if (!ts || !ts.runs) return 0;
+      return (ts.runs / (ts.runs + 5)) * (ts.badges / ts.runs - all);
+    }));
+  }
+  const bestHit = (attTypes, defTypes, typeMult) =>
+    Math.max(...(attTypes || []).map(a => (defTypes || []).reduce((acc, d) => acc * typeMult(a, d), 1)), 0.01);
+  const log2 = v => Math.log(Math.max(v, 1e-3)) / Math.LN2;
+  // cand/team rows: { name, types, level, bst (final-evolution stat total) }; gyms: [{ type, team: [{ types, level }] }]
+  // nextGym: index of the next gym. Nearer gyms count more; all remaining gyms count, because later runs need them.
+  function scoreCatch(cand, team, gyms, nextGym, typeMult) {
+    const potential = ((cand.bst || 400) - 300) / 300;
+    let wSum = 0, cov = 0, def = 0;
+    (gyms || []).slice(nextGym).forEach((g, k) => {
+      const mons = (g.team && g.team.length ? g.team : [{ types: [g.type] }]).filter(m => m.types && m.types.length);
+      if (!mons.length) return;
+      const w = 1 / (1 + k);
+      const offOf = types => mean(mons.map(m => bestHit(types, m.types, typeMult)));
+      const defOf = types => mean(mons.map(m => bestHit(m.types, types, typeMult)));
+      const teamOff = Math.max(...team.map(m => offOf(m.types)), 0.5);
+      const teamDef = Math.min(...team.map(m => defOf(m.types)), 2);
+      cov += w * Math.max(0, Math.min(2, log2(offOf(cand.types)) - log2(teamOff)));
+      def += w * Math.max(0, Math.min(2, log2(teamDef) - log2(defOf(cand.types))));
+      wSum += w;
+    });
+    const coverage = wSum ? cov / wSum : 0;
+    const defense = wSum ? def / wSum : 0;
+    const teamTypes = new Set(team.flatMap(m => m.types || []));
+    const fresh = (cand.types || []).filter(t => !teamTypes.has(t)).length;
+    const dup = (cand.types || []).length - fresh;
+    const learned = typeBonus(cand.types);
+    const score = potential + 1.2 * coverage + 0.6 * defense + 0.25 * fresh - 0.25 * dup + 2 * learned;
+    return { score, potential, coverage, defense, fresh, dup, learned };
+  }
+  function recordCatch(name, types) {
+    brain.runCatches = (brain.runCatches || []).concat(types || []);
+    brain.catches = (brain.catches || []).concat([{ name, types, t: Date.now() }]).slice(-100);
     save();
   }
 
@@ -224,6 +280,7 @@
       fights: brain.fights, winRate: brain.fights ? +(brain.wins / brain.fights).toFixed(3) : null,
       runs: brain.runs, weights: w, tierPowerMult: +tierMult().toFixed(2),
       oneTierIsWorthLevels_atLv10: perLevel ? +(perTier / perLevel).toFixed(2) : null,
+      caughtTypes: brain.types || {},
       nodes
     };
   }
@@ -231,7 +288,7 @@
   function foesFor(type) { return Math.max(1, Math.round(expected(type).foes || 1)); }
   function reset() { brain = fresh(); save(); }
 
-  const api = { features, predictWin, learnFight, nodeKey, recordNode, recordFoes, learnTier, tierMult, recordRun, evaluate, backfill, foesFor, summary, reset, raw: () => brain, FEATURES };
+  const api = { features, predictWin, learnFight, nodeKey, recordNode, recordFoes, learnTier, tierMult, recordRun, newRun, scoreCatch, recordCatch, evaluate, backfill, foesFor, summary, reset, raw: () => brain, FEATURES };
   root.__pokelikeBrain = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(typeof window !== "undefined" ? window : globalThis);

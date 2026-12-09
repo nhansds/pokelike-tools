@@ -25,6 +25,7 @@
   const DEFAULT_STARTER = "Bulbasaur";
   // Screens where the human decides; the bot just waits and resumes when the screen changes.
   const HUMAN_SCREENS = new Set(["catch-screen", "item-screen", "swap-screen"]);
+  const AUTO_CATCH_KEY = "pokelikeBotAutoCatch"; // set to "0" to choose catches yourself
   const SKIP_BTN_RE = /\b(skip|no thanks|keep (my|current)|cancel|don.?t|leave|decline|pass)\b/i;
   const NEXT_BTN_RE = /^\s*(continue|next|ok|okay|done|close|skip|leave|confirm|take|keep|no thanks|got it)\b/i;
 
@@ -211,6 +212,48 @@
     console.log(`[Pokelike Bot] route (gym win ${(ctx.pBoss * 100).toFixed(0)}%, HP ${(ctx.hpMean * 100).toFixed(0)}%) -> ` +
       rows.map(r => `${r.n.type} ${r.n.id}: ${r.ev.score.toFixed(1)}${r.ev.pWin != null ? ` win ${(r.ev.pWin * 100).toFixed(0)}%` : ""}`).join(" | ") + ` => ${rows[0].n.type}`);
     return rows[0].n;
+  }
+
+  // ---- Catch decisions ----
+  // Gym leaders for the current region mode (read-only game data), as { type, team: [{ types, level }] }.
+  function gymList() {
+    try {
+      // Plain name lookups (no eval), so the page's security policy can't block them.
+      const list = state.gen6Mode ? (typeof KALOS_GYM_LEADERS !== "undefined" ? KALOS_GYM_LEADERS : null)
+        : state.gen4Mode ? (typeof SINNOH_GYM_LEADERS !== "undefined" ? SINNOH_GYM_LEADERS : null)
+        : state.gen3Mode ? (typeof HOENN_GYM_LEADERS !== "undefined" ? HOENN_GYM_LEADERS : null)
+        : state.gen2Mode ? (typeof JOHTO_GYM_LEADERS !== "undefined" ? JOHTO_GYM_LEADERS : null)
+        : state.gen5Mode ? null
+        : (typeof GYM_LEADERS !== "undefined" ? GYM_LEADERS : null);
+      return (Array.isArray(list) ? list : []).map(g => ({ type: g.type, team: (g.team || []).map(m => ({ types: m.types || [], level: m.level })) }));
+    } catch (_) { return []; }
+  }
+  let dexByName = null;
+  function dexEntry(name) {
+    try {
+      if (!dexByName) {
+        dexByName = {};
+        for (const [id, e] of Object.entries(window.__POKEDEX__ || {})) if (e && e.name) dexByName[String(e.name).toLowerCase()] = { id: Number(id), ...e };
+      }
+      return dexByName[String(name).toLowerCase()] || null;
+    } catch (_) { return null; }
+  }
+  function finalBst(speciesId) {
+    try { const v = Number(finalEvoBst(speciesId)); if (v > 0) return v; } catch (_) {}
+    return 450;
+  }
+  const cap = t => t.charAt(0).toUpperCase() + t.slice(1).toLowerCase();
+  // The three cards on the catch screen: name, level, types (+ species data from the Pokedex).
+  function catchCards() {
+    const root = document.getElementById("catch-screen");
+    return [...(root?.querySelectorAll(".poke-card") || [])].filter(visible).map(el => {
+      const name = norm(el.querySelector(".poke-name")?.innerText);
+      const level = Number((norm(el.querySelector(".poke-level")?.innerText).match(/(\d+)/) || [])[1]) || 1;
+      let types = [...el.querySelectorAll(".type-badge")].map(b => cap(norm(b.innerText))).filter(Boolean);
+      const dex = dexEntry(name);
+      if (!types.length && dex) types = dex.types || [];
+      return { el, name, level, types, bst: dex ? finalBst(dex.id) : 450 };
+    }).filter(c => c.name && c.types.length);
   }
 
   // Before/after snapshot of the team around one node, so the brain can learn what each node type gives.
@@ -420,6 +463,34 @@
       return `TM pop-up: using it on ${target.name} Lv${target.level}`;
     }
 
+    // Catch screen: catch the Pokemon that helps the run most. Free while the team has room (< 6);
+    // with a full team it flees instead, because a catch would open the replace-a-member screen.
+    let caughtAt = 0;
+    function handleCatchScreen() {
+      const b = window.__pokelikeBrain;
+      if (localStorage.getItem(AUTO_CATCH_KEY) === "0" || !b) return "waiting for you (catch)";
+      if (Date.now() - caughtAt < 2500) return "catching...";
+      const cards = catchCards();
+      const skip = findButtonAnywhere(/\b(skip|flee)\b/i);
+      if (!cards.length) return skip ? "catch: no readable cards, waiting for you" : "catch: loading";
+      const teamFull = (state.team || []).length >= 6;
+      if (teamFull) {
+        if (skip) { caughtAt = Date.now(); lastActionAt = Date.now(); clickEl(skip); return "catch: team full, fled"; }
+        return "catch: team full, waiting for you";
+      }
+      const team = (state.team || []).filter(Boolean).map(m => ({ name: m.name, types: m.types || [], level: m.level, bst: finalBst(m.speciesId) }));
+      const gyms = gymList();
+      const next = Math.min(Math.max(state.currentMap || 0, 0), Math.max(gyms.length - 1, 0));
+      const ranked = cards.map(c => ({ c, r: b.scoreCatch(c, team, gyms, next, typeMult) })).sort((x, y) => y.r.score - x.r.score);
+      console.log(`[Pokelike Bot] catch (next gym: ${gyms[next]?.type || "?"}) -> ` + ranked.map(({ c, r }) =>
+        `${c.name} [${c.types.join("/")}] ${r.score.toFixed(2)} (potential ${r.potential.toFixed(2)}, coverage ${r.coverage.toFixed(2)}, defense ${r.defense.toFixed(2)}, learned ${r.learned.toFixed(2)})`).join(" | ") + ` => ${ranked[0].c.name}`);
+      const best = ranked[0];
+      caughtAt = Date.now(); lastActionAt = Date.now();
+      clickEl(best.c.el);
+      b.recordCatch(best.c.name, best.c.types);
+      return `catch: ${best.c.name} (${best.c.types.join("/")})`;
+    }
+
     let tmClickedAt = 0;
     let tmLogged = false;
     // Item screen: take the TM when it helps, otherwise leave the choice to the human.
@@ -508,6 +579,7 @@
         if (tmNote) { note = tmNote; return badge(`Bot on (v${VERSION}) - ${note}`); }
       }
       if (screen === "item-screen" && hasState) { note = handleItemScreen(); return badge(`Bot on (v${VERSION}) - ${note}`); }
+      if (screen === "catch-screen" && hasState) { note = handleCatchScreen(); return badge(`Bot on (v${VERSION}) - ${note}`); }
       if (HUMAN_SCREENS.has(screen)) { note = `waiting for you (${screen.replace("-screen", "")})`; return badge(`Bot on - ${note}`); }
 
       if (Date.now() - lastActionAt < 400) return;
@@ -528,7 +600,7 @@
         const want = localStorage.getItem(STARTER_KEY) || DEFAULT_STARTER;
         const cards = clickablesIn(document.getElementById(screen));
         const card = cards.find(el => new RegExp(want.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i").test(haystack(el)));
-        if (card) { lastActionAt = Date.now(); clickEl(card); note = `starter: ${want}`; }
+        if (card) { lastActionAt = Date.now(); clickEl(card); note = `starter: ${want}`; window.__pokelikeBrain?.newRun(); }
         else {
           const confirm = cards.find(el => NEXT_BTN_RE.test(norm(el.innerText)) || /confirm|next|continue/i.test(el.id));
           if (confirm) { lastActionAt = Date.now(); clickEl(confirm); note = "starter: confirm"; }

@@ -56,13 +56,17 @@ A small Chrome extension for [pokelike.xyz](https://pokelike.xyz/) that adds a f
 
 Tick **Play bot** in the popup. It picks the starter (Bulbasaur by default), walks the map, takes the
 move-tier TM when it helps, declines Wonder Trades, clicks **Play Again** after a defeat, and stops at the badge target.
-Catch, item and team-swap choices are left to you for now. It refuses to run in ranked mode or Soul Link.
+It also **chooses catches**: it scores each wild Pokémon on final-evolution stats, type coverage and
+resistances against all remaining gyms of the region (nearer gyms count more), and new types for the team,
+then catches the best one (free while the team has fewer than 6). With a full team it flees.
+Item and team-swap choices are left to you for now. It refuses to run in ranked mode or Soul Link.
 
 **It learns from its own games** (stored in this browser's `localStorage` on pokelike.xyz, never uploaded):
 
 - a fight model that learns how much level, move power, type matchup and HP decide wins;
 - what each map node type really gives (levels, move upgrades, HP, how often a run ended there);
-- how much stronger a move gets per tier.
+- how much stronger a move gets per tier;
+- which caught types show up in runs that earn badges.
 
 Route choices weigh levels against move upgrades through that model, push for XP while the gym looks hard,
 and prefer safety once it looks easy. The console logs every route choice with its scores.
@@ -71,7 +75,8 @@ Console helpers on pokelike.xyz: `__pokelikeBot.brain()` (what it learned), `__p
 `__pokelikeBot.fights()`. The popup's **Copy fight log + learning** button copies both as JSON.
 
 Settings (`localStorage` keys): `pokelikeBotStarter` (starter name), `pokelikeBotTargetBadges` (default 1),
-`pokelikeBotLearning` = `"0"` for fixed rules, `pokelikeBotAutoRestart` = `"0"` to start runs yourself.
+`pokelikeBotLearning` = `"0"` for fixed rules, `pokelikeBotAutoRestart` = `"0"` to start runs yourself,
+`pokelikeBotAutoCatch` = `"0"` to choose catches yourself.
 
 ## Updating the extension manually
 
