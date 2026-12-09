@@ -376,9 +376,10 @@
       const lvl = enemyLevelFor(n);
       if (gym && gym.elite) return gym.team.map(f => ({ ...f }));
       if (gym && gym.team.length) {
+        // The gym fields its own listed levels (Brock 12/14, Misty 18/20, ...). The map's level for this node
+        // is the wild/trainer level, far below the gym's early on, so it must not scale the gym team down.
         const top = Math.max(...gym.team.map(f => f.level || 1));
-        const scale = (lvl || top) / top;
-        return gym.team.map(f => ({ types: f.types, level: Math.max(1, Math.round((f.level || top) * scale)), baseStats: f.baseStats, speciesId: f.speciesId, name: f.name, moveTier: gym.moveTier }));
+        return gym.team.map(f => ({ types: f.types, level: Math.max(1, f.level || lvl || top), baseStats: f.baseStats, speciesId: f.speciesId, name: f.name, moveTier: gym.moveTier }));
       }
       return lvl ? Array.from({ length: b ? b.foesFor("boss") : 2 }, () => ({ types: [], level: lvl })) : null;
     }
@@ -704,7 +705,8 @@
           const lv = enemyLevelFor(n); if (lv) o.level = lv;
           const c = trainerCandidates(n, lv || 5); if (c) o.couldBring = c.anyone ? "any species" : c.map(f => f.name);
         }
-        if (n.type === "battle" || n.type === "boss") { const lv = enemyLevelFor(n); if (lv) o.level = lv; }
+        if (n.type === "battle") { const lv = enemyLevelFor(n); if (lv) o.level = lv; }
+        if (n.type === "boss") { const f = nodeFoes(n, window.__pokelikeBrain); if (f && f.length) o.level = Math.max(...f.map(x => x.level || 0)); }
         return o;
       };
       const entry = {

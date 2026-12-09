@@ -88,7 +88,8 @@
     const hit = t => defTypes.reduce((acc, d) => acc * typeMult(t, d), 1);
     if (mv) {
       const stab = (att.types || []).includes(mv.type) ? 1.5 : 1;
-      const power = Number(mv.power) > 0 ? Number(mv.power) / 60 : 1;
+      // A known move with no power (Teleport, Splash) deals nothing; only an unknown power counts as average.
+      const power = Number(mv.power) > 0 ? Number(mv.power) / 60 : mv.power != null && Number(mv.power) === 0 ? 0 : 1;
       return Math.max(hit(mv.type) * stab * power, 0.05);
     }
     // No move known: assume its best own type with STAB at base power.
