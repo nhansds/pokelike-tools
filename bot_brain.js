@@ -42,7 +42,11 @@
     question:   { dLevel: 0.4, dTier: 0,    dHp: -0.05, lost: 0.03, foes: 0,   bias: 2 },
     pokecenter: { dLevel: 0,   dTier: 0,    dHp: 0,     lost: 0,    foes: 0,   bias: 0 }, // HP gain is computed live
     boss:       { dLevel: 0,   dTier: 0,    dHp: 0,     lost: 0,    foes: 3,   bias: 0 },
-    trade:      { dLevel: 0,   dTier: 0,    dHp: 0,     lost: 0,    foes: 0,   bias: -40 } // Wonder Trade: never wanted
+    trade:      { dLevel: 0,   dTier: 0,    dHp: 0,     lost: 0,    foes: 0,   bias: -40 }, // Wonder Trade: never wanted
+    // Johto (and other regions): rival and villain-team fights give trainer XP and cost more HP.
+    silver:     { dLevel: 3.0, dTier: 0,    dHp: -0.35, lost: 0.12, foes: 3,   bias: 0 },
+    evilteam:   { dLevel: 2.5, dTier: 0,    dHp: -0.3,  lost: 0.1,  foes: 3,   bias: 0 },
+    levelup:    { dLevel: 2.0, dTier: 0,    dHp: 0,     lost: 0,    foes: 0,   bias: 2 }
   };
   const FIGHT_TYPES = new Set(["battle", "trainer"]);
 

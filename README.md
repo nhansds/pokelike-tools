@@ -54,7 +54,7 @@ A small Chrome extension for [pokelike.xyz](https://pokelike.xyz/) that adds a f
 
 ## Play bot (experimental)
 
-Tick **Play bot** in the popup. It picks the starter (Charmander or Squirtle at random by default), walks the map, takes the
+Tick **Play bot** in the popup. It plays Johto by default (set `localStorage.pokelikeBotRegion = "kanto"` for Kanto), picks a starter at random (Chikorita, Cyndaquil or Totodile; Charmander or Squirtle in Kanto), walks the map, takes the
 move-tier TM when it helps, declines Wonder Trades, clicks **Play Again** after a defeat, clicks **Next Map** after each badge, and stops at the badge target (all 8 by default).
 It also **chooses catches**: it scores each wild Pokémon on final-evolution stats, type coverage and
 resistances against all remaining gyms of the region (nearer gyms count more), and new types for the team,

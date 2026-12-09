@@ -22,8 +22,15 @@
   const AVOID_TITLE_RE = /continue|ranked|endless|weekly|challenge|daily|soul|spire|pokechain|advent|league|tower|monotype|settings|patch|credits|account|sign|login|pokedex|hall|shop|profile|achiev/i;
   const AVOID_TRAINER_RE = /back|cancel|home|menu/i;
   const STARTER_KEY = "pokelikeBotStarter"; // change later via localStorage; default is for testing
-  const DEFAULT_STARTERS = ["Charmander", "Squirtle"]; // one picked at random for each new run
+  // Region to play: "johto" (Gold/Silver, the default now) or "kanto". Change with
+  // localStorage.setItem("pokelikeBotRegion", "kanto").
+  const REGION_KEY = "pokelikeBotRegion";
+  const region = () => (localStorage.getItem(REGION_KEY) || "johto").toLowerCase();
+  const STARTERS_BY_REGION = { kanto: ["Charmander", "Squirtle"], johto: ["Chikorita", "Cyndaquil", "Totodile"] };
+  const defaultStarters = () => STARTERS_BY_REGION[region()] || STARTERS_BY_REGION.kanto; // one picked at random per run
+  const REGION_BTN_RE = { johto: /johto|gen(eration)?\s*(2|ii)\b|gold|silver|crystal/i, kanto: /kanto|gen(eration)?\s*(1|i)\b|red|blue|yellow/i };
   let starterPick = null;
+  let regionClickedOn = null;
   // Screens where the human decides; the bot just waits and resumes when the screen changes.
   const HUMAN_SCREENS = new Set(["catch-screen", "item-screen", "swap-screen"]);
   const AUTO_CATCH_KEY = "pokelikeBotAutoCatch"; // set to "0" to choose catches yourself
@@ -369,6 +376,7 @@
     return dmg * lv / Math.max(hurt, 0.25);
   }
   // The foes a map node will throw at us, or null for nodes without a fight.
+  const RIVAL_TYPES = new Set(["silver", "evilteam", "magma", "aqua", "rival_n"]);
   function nodeFoes(n, b) {
     if (!n) return null;
     if (n.type === "boss") {
@@ -388,6 +396,14 @@
       // wild Pokemon. Losing it ends the run like any other fight. Its species is unknown, so no types.
       const lvl = enemyLevelFor(n) || Math.round(((state.team || []).reduce((s, m) => s + (m.level || 5), 0) / Math.max(1, (state.team || []).length)) * 0.7);
       return [{ types: [], level: lvl + 3, baseStats: { hp: 100, atk: 110, def: 90, speed: 115, special: 135, spdef: 90 }, name: "legendary" }];
+    }
+    if (RIVAL_TYPES.has(n.type)) {
+      // Rival / villain-team fights: a full trainer team a little above the map's level, types unknown.
+      const lvl = enemyLevelFor(n) || Math.round(((state.team || []).reduce((s, m) => s + (m.level || 5), 0) / Math.max(1, (state.team || []).length)) * 0.85);
+      const count = (trainerTeamSize() || 2) + 1;
+      const foes = Array.from({ length: count }, () => ({ types: [], level: lvl + 2 }));
+      foes.count = count;
+      return foes;
     }
     if (n.type === "trainer" || n.type === "battle") {
       const lvl = enemyLevelFor(n);
@@ -786,7 +802,7 @@
       const a = { ...acc, path: acc.path.concat(n.type) };
       const key = P.nodeKey(n.type, ctx.canTm);
       const e = P.expected(key);
-      if (n.type === "battle" || n.type === "trainer" || n.type === "question" || n.type === "legendary") {
+      if (n.type === "battle" || n.type === "trainer" || n.type === "question" || n.type === "legendary" || RIVAL_TYPES.has(n.type)) {
         let z = logit(fightP(n)) + P.perLevel * acc.lv + P.perHp * (acc.h - hpNow);
         // Fainted members are no backup until healed.
         let p = sig(z);
@@ -906,7 +922,7 @@
     const rows = nodes.map(n => {
       let fightX = null;
       let pCap = null;
-      if (n.type === "trainer" || n.type === "battle" || n.type === "question" || n.type === "legendary") {
+      if (n.type === "trainer" || n.type === "battle" || n.type === "question" || n.type === "legendary" || RIVAL_TYPES.has(n.type)) {
         let foes = null;
         try { foes = nodeFoes(n.type === "question" ? { ...n, type: "trainer" } : n, b); } catch (_) {}
         fightX = foesFight(foes, false);
@@ -967,12 +983,32 @@
         : state.gen5Mode ? (typeof UNOVA_ELITE_4 !== "undefined" ? UNOVA_ELITE_4 : null)
         : state.gen4Mode ? (typeof SINNOH_ELITE_4 !== "undefined" ? SINNOH_ELITE_4 : null)
         : state.gen3Mode ? (typeof HOENN_ELITE_4 !== "undefined" ? HOENN_ELITE_4 : null)
-        : state.gen2Mode ? null // Johto uses its own Elite Four code
+        : state.gen2Mode ? johtoElite() // Johto's Elite Four is built in code: use the teams seen in past runs
         : (typeof ELITE_4 !== "undefined" ? ELITE_4 : null);
       return (Array.isArray(list) ? list : []).map(g => ({ name: g.name, type: g.type, moveTier: 2, team: (g.team || []).map(m => ({ types: m.types || [], level: m.level, baseStats: m.baseStats || null, speciesId: m.speciesId, name: m.name })) }));
     } catch (_) { return []; }
   }
   const atElite = () => (state.currentMap || 0) >= 8;
+  // Johto Elite Four + Champion as seen in past fights (name, team), in the order fought. Until a run has
+  // reached them, stand in with the last gym's team 8 levels up, so the bot still trains for something.
+  const JOHTO_ELITE_KEY = "pokelikeBotEliteSeen_johto";
+  function johtoElite() {
+    let seen = [];
+    try { seen = JSON.parse(localStorage.getItem(JOHTO_ELITE_KEY) || "[]"); } catch (_) {}
+    if (Array.isArray(seen) && seen.length) return seen;
+    const last = typeof JOHTO_GYM_LEADERS !== "undefined" && Array.isArray(JOHTO_GYM_LEADERS) ? JOHTO_GYM_LEADERS[JOHTO_GYM_LEADERS.length - 1] : null;
+    return last ? [{ name: "Elite Four (guess)", type: last.type, team: (last.team || []).map(m => ({ ...m, level: (m.level || 40) + 8 })) }] : [];
+  }
+  function rememberJohtoElite(label, enemy) {
+    try {
+      if (!state.gen2Mode || (state.currentMap || 0) < 8 || !label || !enemy?.length) return;
+      const seen = JSON.parse(localStorage.getItem(JOHTO_ELITE_KEY) || "[]");
+      const team = enemy.map(m => ({ name: m.name, level: m.level, types: m.types || [], baseStats: m.baseStats || null, speciesId: m.speciesId }));
+      const i = seen.findIndex(e => e.name === label);
+      if (i >= 0) seen[i].team = team; else seen.push({ name: label, type: null, team });
+      localStorage.setItem(JOHTO_ELITE_KEY, JSON.stringify(seen));
+    } catch (_) {}
+  }
   // The gym leader at the end of the current map (null in modes whose gym list we can't read). On the Elite
   // Four map: every remaining Elite Four member and the Champion as one long team, since HP carries over.
   function nextGym() {
@@ -1154,6 +1190,7 @@
         try { entry.x = b ? b.features({ mine: teamRows(), enemy: (enemyTeam || []).map(rowOf), boss: !!rest[0] }, typeMult) : null; } catch (_) { entry.x = null; }
         if (b && entry.x) { entry.pWin = b.predictWin(entry.x); b.recordFoes(state.currentNode?.type || "battle", (enemyTeam || []).length); }
         window.__pokelikeBotFights.push(entry);
+        if (entry.boss) rememberJohtoElite(entry.label, enemyTeam);
         saveFights();
         const fmt = r => `${r.name} Lv${r.level} [${r.types.join("/")}] ${r.hp}hp`;
         console.log(`[Pokelike Bot] FIGHT (${entry.node}${entry.label ? " - " + entry.label : ""})\n  enemy: ${entry.enemy.map(fmt).join(" | ")}\n  mine:  ${entry.mine.map(fmt).join(" | ")}`);
@@ -1489,6 +1526,7 @@
       const hasState = typeof state === "object" && !!state;
 
       const screen = screenId();
+      if (screen !== "title-screen" && screen !== "trainer-screen") regionClickedOn = null;
       if (screen !== "starter-screen") starterPick = null; // a fresh random pick at the next starter screen
       if (screen === "gameover-screen") {
         if (!countedDefeat) {
@@ -1523,6 +1561,11 @@
         if (Date.now() - lastActionAt < 800) return;
         const items = clickablesIn(document.getElementById(screen));
         const text = el => norm(el.innerText) + " " + el.id;
+        // Pick the region first (once per visit to this screen), then start the run.
+        const regionBtn = REGION_BTN_RE[region()] && regionClickedOn !== screen
+          ? items.find(el => REGION_BTN_RE[region()].test(text(el)) && !AVOID_TITLE_RE.test(text(el)) && !/silver[_ ]?powder/i.test(text(el)))
+          : null;
+        if (regionBtn) { regionClickedOn = screen; lastActionAt = Date.now(); clickEl(regionBtn); note = `${screen.replace("-screen", "")}: region ${region()}`; return badge(`Bot on (v${VERSION}) - ${note}`); }
         const pick = screen === "title-screen"
           ? items.find(el => NEW_RUN_RE.test(text(el)) && !AVOID_TITLE_RE.test(text(el)))
           : items.find(el => /confirm|start|go\b|begin|next/i.test(text(el)) && !AVOID_TRAINER_RE.test(text(el))) || items.find(el => !AVOID_TRAINER_RE.test(text(el)));
@@ -1605,7 +1648,7 @@
           console.log(`[Pokelike Bot] battle screen was still for ${(idleFor / 1000) | 0}s, clicked "${norm(btn.innerText).slice(0, 30)}"`);
         } else note = "battle running";
       } else if (screen === "starter-screen") {
-        if (!starterPick) starterPick = localStorage.getItem(STARTER_KEY) || DEFAULT_STARTERS[Math.floor(Math.random() * DEFAULT_STARTERS.length)];
+        if (!starterPick) { const list = defaultStarters(); starterPick = localStorage.getItem(STARTER_KEY) || list[Math.floor(Math.random() * list.length)]; }
         const want = starterPick;
         const cards = clickablesIn(document.getElementById(screen));
         const card = cards.find(el => new RegExp(want.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i").test(haystack(el)));
