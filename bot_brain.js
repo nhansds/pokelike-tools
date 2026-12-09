@@ -16,7 +16,8 @@
   // Feature order: bias, log level ratio, log our offense, log enemy offense, hp (0 = full), log team-size ratio, boss.
   const FEATURES = ["bias", "level", "ourOffense", "enemyOffense", "hp", "size", "boss"];
   // Priors: level counts on both sides (damage dealt and bulk), so about twice a pure damage multiplier.
-  const PRIOR_W = [2.5, 8, 4, -4, 2.5, -0.8, -0.6];
+  // Level difference weighs heavily: in this game levels decide most fights.
+  const PRIOR_W = [2.5, 12, 4, -4, 2.5, -0.8, -0.6];
   const LR = 0.05;        // learning rate per fight
   const L2 = 0.02;        // pull toward the prior, so a few odd fights can't wreck the model
 
@@ -29,7 +30,7 @@
   // What we expect before seeing any data. Fight risk for battles/trainers comes from the fight model instead.
   const NODE_PRIORS = {
     battle:     { dLevel: 1.0, dTier: 0,    dHp: -0.15, lost: 0.05, foes: 1,   bias: 0 },
-    trainer:    { dLevel: 1.6, dTier: 0,    dHp: -0.25, lost: 0.08, foes: 2,   bias: 0 },
+    trainer:    { dLevel: 2.5, dTier: 0,    dHp: -0.25, lost: 0.08, foes: 2,   bias: 2 }, // best XP in the game
     item:       { dLevel: 0,   dTier: 0,    dHp: 0,     lost: 0,    foes: 0,   bias: 3 },
     "item+tm":  { dLevel: 0,   dTier: 0.25, dHp: 0,     lost: 0,    foes: 0,   bias: 3 },
     move_tutor: { dLevel: 0,   dTier: 0,    dHp: 0,     lost: 0,    foes: 0,   bias: 0 },
@@ -49,7 +50,7 @@
   function storage() { try { return root.localStorage || null; } catch (_) { return null; } }
 
   function fresh() {
-    return { v: VERSION, w: PRIOR_W.slice(), fights: 0, wins: 0, nodes: {}, tier: { n: 0, logSum: 0 }, runs: { n: 0, badges: 0, deaths: 0 }, backfilled: false, types: {}, runCatches: [], catches: [], items: {}, runItems: [] };
+    return { v: VERSION, levelPrior2: true, w: PRIOR_W.slice(), fights: 0, wins: 0, nodes: {}, tier: { n: 0, logSum: 0 }, runs: { n: 0, badges: 0, deaths: 0 }, backfilled: false, types: {}, runCatches: [], catches: [], items: {}, runItems: [] };
   }
 
   let brain = load();
@@ -57,11 +58,21 @@
     try {
       const raw = storage()?.getItem(KEY);
       const b = raw ? JSON.parse(raw) : null;
-      if (b && b.v === VERSION && Array.isArray(b.w) && b.w.length === PRIOR_W.length) return b;
+      if (b && b.v === VERSION && Array.isArray(b.w) && b.w.length === PRIOR_W.length) {
+        // Saved learning from before levels were weighted up: start the level weight at least at the new prior.
+        if (!b.levelPrior2) { b.w[1] = Math.max(b.w[1], PRIOR_W[1]); b.levelPrior2 = true; }
+        return b;
+      }
     } catch (_) {}
     return fresh();
   }
   function save() { try { storage()?.setItem(KEY, JSON.stringify(brain)); } catch (_) {} }
+
+  // What one unit of win-chance log-odds is worth now. Behind the gym it counts fully; ahead, less, but never
+  // below a floor: levels and moves carry over to every later gym, and the bot plays for all 8.
+  function pointsFor(pBoss) {
+    return DEATH * (pBoss <= 0.5 ? 0.25 : Math.max(pBoss * (1 - pBoss), 0.15));
+  }
 
   // ---- Fight features ----
   // Rows: { level, types: [..], hpFrac (0..1), move: { type, power } | null }.
@@ -222,7 +233,7 @@
   // ctx: { pBoss }. Returns the value in route-score points and which Pokemon should get the item.
   function scoreItem(id, holders, ctx) {
     const pBoss = ctx && ctx.pBoss != null ? ctx.pBoss : 0.5;
-    const points = DEATH * (pBoss <= 0.5 ? 0.25 : Math.max(pBoss * (1 - pBoss), 0.05));
+    const points = pointsFor(pBoss);
     // Caller may pass a gym-aware weight per Pokemon; otherwise the lead counts fully and the rest a bit.
     const weight = h => (h.weight != null ? h.weight : h.lead ? 1 : 0.4);
     let best = { score: -Infinity, holder: null, usable: USABLE.has(id) };
@@ -313,7 +324,7 @@
     const perMember = -brain.w[5] * Math.log((n + 1) / n);
     // Behind the gym: every level/move counts fully. Ahead: returns shrink, so safety wins over extra XP.
     const pBoss = ctx.pBoss == null ? 0.5 : ctx.pBoss;
-    const points = DEATH * (pBoss <= 0.5 ? 0.25 : Math.max(pBoss * (1 - pBoss), 0.05));
+    const points = pointsFor(pBoss);
 
     const dTier = ctx.canTm ? e.dTier : 0;
     const dTeam = ctx.teamRoom > 0 ? e.dTeam : 0;
