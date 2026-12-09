@@ -117,6 +117,45 @@
     return livingTeam().filter(m => tierOf(m) < 2).sort((a, b) => b.level - a.level || tierOf(a) - tierOf(b))[0] || null;
   }
 
+  // ---- Items ----
+  const ITEM_AUTO_KEY = "pokelikeBotAutoItems"; // "0" = leave item screens and the bag to you
+  const normName = x => String(x || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  function itemPools() {
+    const pools = [];
+    try { if (typeof ITEM_POOL !== "undefined") pools.push(...ITEM_POOL); } catch (_) {}
+    try { if (typeof USABLE_ITEM_POOL !== "undefined") pools.push(...USABLE_ITEM_POOL); } catch (_) {}
+    return pools;
+  }
+  function itemIdByName(name) {
+    const n = normName(name);
+    const hit = itemPools().find(i => normName(i.name) === n || normName(i.id) === n);
+    if (hit) return hit.id;
+    try { const t = itemPools().find(i => typeof tItemName === "function" && normName(tItemName(i.id, i.name)) === n); if (t) return t.id; } catch (_) {}
+    return null;
+  }
+  // One row per team member, in the shape the brain's scoreItem wants.
+  function holderRows() {
+    const team = (state.team || []).filter(Boolean);
+    const leadIdx = team.findIndex(m => m.currentHp > 0);
+    return team.map((m, idx) => {
+      let mv = null;
+      try { mv = getMoveForPokemon(m); } catch (_) {}
+      let canEvolve = false;
+      try { canEvolve = typeof canEverEvolve === "function" ? !!canEverEvolve(m) : false; } catch (_) {}
+      return {
+        idx, lead: idx === leadIdx, name: m.nickname || m.name, level: m.level || 5, types: m.types || [],
+        moveType: mv?.type || (m.types || [])[0], special: !!mv?.isSpecial, dual: (m.types || []).length > 1,
+        canEvolve, canTm: m.currentHp > 0 && tierOf(m) < 2, heldId: m.heldItem?.id || null,
+        fainted: !(m.currentHp > 0), hpFrac: m.maxHp ? Math.max(0, m.currentHp) / m.maxHp : 1
+      };
+    });
+  }
+  function itemContext() {
+    const b = window.__pokelikeBrain;
+    try { return b ? { pBoss: decisionContext(b).pBoss } : {}; } catch (_) { return {}; }
+  }
+  function bagFull() { try { return typeof bagIsFull === "function" && !!bagIsFull(); } catch (_) { return false; } }
+
   // ---- Type matchup: avoid trainers whose specialty types hit our team hard ----
   function typeMult(atk, def) {
     try {
@@ -443,24 +482,34 @@
       return null;
     }
 
-    // The TM pop-up (title "TM", one row per Pokemon showing "Name LvN ... -> NEW MOVE", plus CANCEL). Works on any screen.
-    function handleTmModal() {
-      const title = [...document.querySelectorAll(".equip-item-name")].filter(visible).find(e => /^\s*TM\s*$/i.test(e.innerText));
+    // Usable-item pop-up (TM, Rare Candy, Moon Stone, Sacred Ash): title in .equip-item-name, one row per
+    // Pokemon ("Name LvN ..."), plus CANCEL. Picks the Pokemon the brain says benefits most. Works on any screen.
+    function handleUsableModal() {
+      const titles = [...document.querySelectorAll(".equip-item-name")].filter(visible);
+      const b = window.__pokelikeBrain;
+      let title = null, id = null;
+      for (const t of titles) { const i = itemIdByName(norm(t.innerText)); if (i && b?.isUsable(i)) { title = t; id = i; break; } }
       if (!title) return null;
       const scope = title.closest("[class*='modal'],[class*='overlay'],[id*='modal']") || title.parentElement?.parentElement?.parentElement || document.body;
-      const target = tmTarget();
       const cancel = [...scope.querySelectorAll("button,div,span")].filter(visible).find(e => /^\s*cancel\s*$/i.test(e.innerText));
-      if (!target) {
-        if (cancel) { lastActionAt = Date.now(); clickEl(cancel); return "TM pop-up: nobody can use it, cancelled"; }
-        return "TM pop-up open, waiting for you";
+      const rows = holderRows();
+      const r = b.scoreItem(id, rows, itemContext());
+      const target = r.holder != null ? rows[r.holder] : null;
+      if (!target || r.score <= 0) {
+        if (cancel) { lastActionAt = Date.now(); clickEl(cancel); return `${id} pop-up: nobody benefits, cancelled`; }
+        return `${id} pop-up open, waiting for you`;
       }
-      const nm = String(target.nickname || target.name).toLowerCase();
-      const hasRow = e => { const t = norm(e.innerText).toLowerCase(); return t.includes(nm) && /lv\s*\d+/.test(t) && t.includes("→"); };
-      const rows = [...scope.querySelectorAll("*")].filter(visible).filter(e => hasRow(e) && ![...e.children].some(hasRow));
-      if (!rows.length) return "TM pop-up open, can't find the row for " + target.name;
+      const nm = String(target.name).toLowerCase();
+      const hasRow = e => { const t = norm(e.innerText).toLowerCase(); return t.includes(nm) && /lv\s*\d+/.test(t); };
+      const leaves = [...scope.querySelectorAll("*")].filter(visible).filter(e => hasRow(e) && ![...e.children].some(hasRow));
+      if (!leaves.length) return `${id} pop-up open, can't find the row for ${target.name}`;
+      const row = leaves[0];
+      const btn = [...row.querySelectorAll("button")].find(visible) || row.closest("button");
+      const pointer = [row, ...row.querySelectorAll("*")].find(e => getComputedStyle(e).cursor === "pointer");
       lastActionAt = Date.now();
-      clickEl(rows[0]);
-      return `TM pop-up: using it on ${target.name} Lv${target.level}`;
+      clickEl(btn || pointer || row);
+      console.log(`[Pokelike Bot] use ${id} -> ${target.name} Lv${target.level} (value ${r.score.toFixed(1)})`);
+      return `using ${id} on ${target.name}`;
     }
 
     // Catch screen: catch the Pokemon that helps the run most. Free while the team has room (< 6);
@@ -491,36 +540,76 @@
       return `catch: ${best.c.name} (${best.c.types.join("/")})`;
     }
 
-    let tmClickedAt = 0;
-    let tmLogged = false;
-    // Item screen: take the TM when it helps, otherwise leave the choice to the human.
-    function handleItemScreen() {
+    // Item screen: score every offered item (held items by what they add to the Pokemon that gains most,
+    // usable ones by what they do now) and take the best, or skip if nothing is worth a bag slot.
+    let itemClickedAt = 0;
+    function itemCards() {
       const root = document.getElementById("item-screen");
-      const mentions = e => /move tier/i.test(e.textContent || "");
-      const tmEl = [...(root?.querySelectorAll("*") || [])].filter(visible).filter(e => mentions(e) && ![...e.children].some(mentions))[0];
-
-      // A Pokemon-picker pop-up after we clicked the TM: pick the target.
-      if (Date.now() - tmClickedAt < 15000 && tmClickedAt) {
-        const target = tmTarget();
-        const names = [...document.querySelectorAll("[class*='equip-poke-name'],[class*='poke-name']")].filter(visible);
-        const nameEl = target && names.find(e => norm(e.innerText).toLowerCase() === String(target.nickname || target.name).toLowerCase())
-          || (target && names.find(e => norm(e.innerText).toLowerCase().includes(String(target.name).toLowerCase())));
-        if (nameEl) {
-          lastActionAt = Date.now(); tmClickedAt = 0;
-          const row = nameEl.closest("button,[class*='equip-poke'],li,div") || nameEl;
-          const confirmBtn = [...row.querySelectorAll("button")].find(visible);
-          clickEl(confirmBtn || row);
-          return `TM -> ${target.name}`;
-        }
+      return [...(root?.querySelectorAll(".item-card") || [])].filter(visible).map(el => {
+        const name = norm(el.querySelector(".item-name")?.innerText || "");
+        return { el, name, id: itemIdByName(name), usable: !!el.querySelector(".item-tag--usable") };
+      }).filter(c => c.name);
+    }
+    function handleItemScreen() {
+      const b = window.__pokelikeBrain;
+      if (localStorage.getItem(ITEM_AUTO_KEY) === "0" || !b) return "waiting for you (item)";
+      if (Date.now() - itemClickedAt < 2500) return "taking item...";
+      const cards = itemCards();
+      const skip = document.getElementById("btn-skip-item") || findButtonAnywhere(/\bskip\b/i);
+      if (!cards.length) return skip ? "item: no readable cards, waiting for you" : "item: loading";
+      const rows = holderRows(), ctx = itemContext();
+      const ranked = cards.map(c => {
+        if (!c.id) return { c, r: { score: -1, holder: null, learned: 0 } };
+        return { c, r: b.scoreItem(c.id, rows, ctx) };
+      }).sort((x, y) => y.r.score - x.r.score);
+      const best = ranked[0];
+      const full = bagFull();
+      const take = best.r.score > 1 && !full;
+      console.log(`[Pokelike Bot] item -> ` + ranked.map(({ c, r }) =>
+        `${c.name}${c.usable ? " (usable)" : ""} ${r.score.toFixed(1)}${r.holder != null ? " for " + rows[r.holder]?.name : ""}${r.learned ? ` learned ${r.learned.toFixed(2)}` : ""}`).join(" | ")
+        + ` => ${take ? best.c.name : full ? "skip (bag full)" : "skip"}`);
+      itemClickedAt = Date.now(); lastActionAt = Date.now();
+      if (take) {
+        clickEl(best.c.el);
+        b.recordItem(best.c.id);
+        return `item: took ${best.c.name}`;
       }
-      if (!tmEl) return "no TM offered - waiting for you";
-      if (anyFainted()) return "TM offered, but a Pokemon fainted - your call";
-      if (!tmWouldHelp()) return "TM offered, move tiers already high - your call";
-      if (Date.now() - tmClickedAt < 4000) return "TM taken, picking target";
-      tmClickedAt = Date.now(); lastActionAt = Date.now();
-      clickEl(tmEl);
-      if (!tmLogged) { tmLogged = true; console.log("[Pokelike Bot] clicked the TM card; if nothing happens after this, send the item screen to Claude"); }
-      return "taking the TM";
+      if (skip) { clickEl(skip); return "item: skipped"; }
+      return "item: nothing worth taking, waiting for you";
+    }
+
+    // Bag: equip held items on the Pokemon that gains most, use usable items when they help.
+    // One action per tick, only on the map with no pop-up open.
+    const bagTried = {};
+    function manageBag() {
+      const b = window.__pokelikeBrain;
+      if (localStorage.getItem(ITEM_AUTO_KEY) === "0" || !b) return null;
+      const bag = state.items || [];
+      if (!bag.length) return null;
+      if ([...document.querySelectorAll("#item-equip-modal, .item-equip-overlay")].some(visible)) return "pop-up open, waiting";
+      const rows = holderRows(), ctx = itemContext();
+      for (let i = 0; i < bag.length; i++) {
+        const it = bag[i];
+        const id = it?.id;
+        if (!id || Date.now() - (bagTried[id] || 0) < 10000) continue;
+        const r = b.scoreItem(id, rows, ctx);
+        if (r.holder == null) continue;
+        if (!b.isUsable(id)) {
+          if (r.score <= 0.5 || typeof equipItemFromBag !== "function") continue;
+          bagTried[id] = Date.now();
+          const ok = equipItemFromBag(i, r.holder);
+          console.log(`[Pokelike Bot] equip ${it.name || id} -> ${rows[r.holder].name} (gain ${r.score.toFixed(1)})${ok ? "" : " FAILED"}`);
+          return ok ? `equipped ${it.name || id} on ${rows[r.holder].name}` : null;
+        }
+        // Usable: Sacred Ash waits until it really matters.
+        if (id === "sacred_ash" && !rows.some(h => h.fainted || (h.lead && h.hpFrac < 0.3))) continue;
+        if (r.score <= 1 || typeof openUsableItemModal !== "function") continue;
+        bagTried[id] = Date.now();
+        try { openUsableItemModal(it, i); } catch (e) { console.warn("[Pokelike Bot] could not open", id, e); continue; }
+        lastActionAt = Date.now();
+        return `opening ${it.name || id} for ${rows[r.holder].name}`;
+      }
+      return null;
     }
 
     function tick() {
@@ -575,7 +664,7 @@
       if (!hasState && screen !== "starter-screen") { note = "no run yet"; return badge(`Bot on - ${note}`); }
 
       if (hasState && Date.now() - lastActionAt >= 600) {
-        const tmNote = handleTmModal();
+        const tmNote = handleUsableModal();
         if (tmNote) { note = tmNote; return badge(`Bot on (v${VERSION}) - ${note}`); }
       }
       if (screen === "item-screen" && hasState) { note = handleItemScreen(); return badge(`Bot on (v${VERSION}) - ${note}`); }
@@ -588,6 +677,8 @@
       if (idleFor > stuckLimit) return learn(screen);
 
       if (screen === "map-screen") {
+        const bagNote = manageBag();
+        if (bagNote) { note = bagNote; return badge(`Bot on (v${VERSION}) - ${note}`); }
         const node = pickNode();
         if (!node) return halt("no accessible map nodes");
         lastActionAt = Date.now();

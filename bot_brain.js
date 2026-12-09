@@ -49,7 +49,7 @@
   function storage() { try { return root.localStorage || null; } catch (_) { return null; } }
 
   function fresh() {
-    return { v: VERSION, w: PRIOR_W.slice(), fights: 0, wins: 0, nodes: {}, tier: { n: 0, logSum: 0 }, runs: { n: 0, badges: 0, deaths: 0 }, backfilled: false, types: {}, runCatches: [], catches: [] };
+    return { v: VERSION, w: PRIOR_W.slice(), fights: 0, wins: 0, nodes: {}, tier: { n: 0, logSum: 0 }, runs: { n: 0, badges: 0, deaths: 0 }, backfilled: false, types: {}, runCatches: [], catches: [], items: {}, runItems: [] };
   }
 
   let brain = load();
@@ -168,10 +168,87 @@
       ts.runs++;
       if (result === "badge") ts.badges++;
     }
+    brain.items = brain.items || {};
+    for (const id of new Set(brain.runItems || [])) {
+      const st = brain.items[id] || (brain.items[id] = { runs: 0, badges: 0 });
+      st.runs++;
+      if (result === "badge") st.badges++;
+    }
     brain.runCatches = [];
+    brain.runItems = [];
     save();
   }
-  function newRun() { brain.runCatches = []; save(); }
+  function newRun() { brain.runCatches = []; brain.runItems = []; save(); }
+
+  // ---- Items ----
+  // Effects as multipliers on what the holder deals (off) and on what it takes (def: >1 = takes less),
+  // or as level / move-tier equivalents. Values are first guesses; runs teach a bonus on top (itemBonus).
+  const BOOSTERS = { sharp_beak: "Flying", charcoal: "Fire", mystic_water: "Water", magnet: "Electric", miracle_seed: "Grass",
+    twisted_spoon: "Psychic", soft_sand: "Ground", hard_stone: "Rock", dragon_fang: "Dragon", poison_barb: "Poison", spell_tag: "Ghost",
+    silk_scarf: "Normal", metal_coat: "Steel", black_glasses: "Dark", pixie_plate: "Fairy", never_melt_ice: "Ice", black_belt: "Fighting", silver_powder: "Bug" };
+  const HELD = {
+    choice_band: h => (h.special ? { def: 0.9 } : { off: 1.4, def: 0.9 }),
+    choice_specs: h => (h.special ? { off: 1.3 } : {}),
+    metronome: h => ({ off: h.dual ? 1.05 : 1.2 }),
+    scope_lens: () => ({ off: 1.15 }), wide_lens: () => ({ off: 1.2 }), expert_belt: () => ({ off: 1.3 }), lagging_tail: () => ({ off: 1.6 }),
+    quick_claw: () => ({ off: 1.1 }), choice_scarf: () => ({ off: 1.1 }), kings_rock: () => ({ off: 1.15 }), loaded_dice: () => ({ off: 1.08 }),
+    rocky_helmet: () => ({ def: 1.12 }), light_ball: () => ({ def: 1.15 }), shell_bell: () => ({ def: 1.08 }), leftovers: () => ({ def: 1.2 }),
+    assault_vest: () => ({ def: 1.2 }), red_card: () => ({ def: 1.15 }),
+    // Eviolite blocks evolution: good on a Pokemon that can't evolve anyway... which it then doesn't affect. Net: only short-term.
+    eviolite: h => (h.canEvolve ? { def: 1.45, levels: -3 } : {}),
+    lucky_egg: () => ({ levels: 1.8 }),
+    amulet_coin: () => ({})
+  };
+  const USABLE = new Set(["sacred_ash", "rare_candy", "moon_stone", "tm_normal"]);
+  function heldEffect(id, h) {
+    if (!id) return {};
+    if (BOOSTERS[id]) { const T = BOOSTERS[id]; return { off: h.moveType === T ? 1.4 : (h.types || []).includes(T) ? 1.25 : 1 }; }
+    return HELD[id] ? HELD[id](h) : { off: 1.05 }; // unknown held item: small benefit
+  }
+  // Log-odds a set of effects adds for one Pokemon (same model as the route choice).
+  function effectLogOdds(e, level) {
+    const L = Math.max(level || 5, 1);
+    const lv = e.levels ? brain.w[1] * Math.log(Math.max(L + e.levels, 1) / L) : 0;
+    return lv + (e.tiers || 0) * brain.w[2] * Math.log(tierMult())
+      + (e.off ? brain.w[2] * Math.log(e.off) : 0) + (e.def ? -brain.w[3] * Math.log(e.def) : 0);
+  }
+  function itemBonus(id) {
+    const st = (brain.items || {})[id];
+    if (!st || !st.runs) return 0;
+    const all = brain.runs.n ? brain.runs.badges / brain.runs.n : 0;
+    return (st.runs / (st.runs + 5)) * (st.badges / st.runs - all);
+  }
+  // holders: [{ idx, lead, level, types, moveType, special, dual, canEvolve, canTm, heldId, fainted, hpFrac }]
+  // ctx: { pBoss }. Returns the value in route-score points and which Pokemon should get the item.
+  function scoreItem(id, holders, ctx) {
+    const pBoss = ctx && ctx.pBoss != null ? ctx.pBoss : 0.5;
+    const points = DEATH * (pBoss <= 0.5 ? 0.25 : Math.max(pBoss * (1 - pBoss), 0.05));
+    const weight = h => (h.lead ? 1 : 0.4);
+    let best = { score: -Infinity, holder: null, usable: USABLE.has(id) };
+    for (const h of holders) {
+      let e;
+      if (id === "tm_normal") e = h.canTm ? { tiers: 1 } : null;
+      else if (id === "rare_candy") e = { levels: 3 };
+      else if (id === "moon_stone") e = h.canEvolve ? { levels: 4 } : null;
+      else if (id === "sacred_ash") e = h.fainted ? { levels: 4 } : { def: 1 + 0.3 * (1 - (h.hpFrac == null ? 1 : h.hpFrac)) };
+      if (USABLE.has(id)) {
+        if (!e) continue;
+        const v = weight(h) * effectLogOdds(e, h.level) * points;
+        if (v > best.score) best = { score: v, holder: h.idx, usable: true };
+      } else {
+        // Held: gain over what this Pokemon holds now (the old item goes back to the bag).
+        const v = weight(h) * (effectLogOdds(heldEffect(id, h), h.level) - effectLogOdds(heldEffect(h.heldId, h), h.level)) * points;
+        if (v > best.score) best = { score: v, holder: h.idx, usable: false };
+      }
+    }
+    if (best.holder == null) return { score: 0, holder: null, usable: USABLE.has(id), learned: 0 };
+    const learned = itemBonus(id);
+    return { ...best, score: best.score + 20 * learned, learned };
+  }
+  function recordItem(id) {
+    brain.runItems = (brain.runItems || []).concat([id]);
+    save();
+  }
 
   // ---- Catches ----
   // How well runs that caught a type did compared with runs overall (shrunk toward 0 until there is data).
@@ -281,6 +358,7 @@
       runs: brain.runs, weights: w, tierPowerMult: +tierMult().toFixed(2),
       oneTierIsWorthLevels_atLv10: perLevel ? +(perTier / perLevel).toFixed(2) : null,
       caughtTypes: brain.types || {},
+      takenItems: brain.items || {},
       nodes
     };
   }
@@ -288,7 +366,7 @@
   function foesFor(type) { return Math.max(1, Math.round(expected(type).foes || 1)); }
   function reset() { brain = fresh(); save(); }
 
-  const api = { features, predictWin, learnFight, nodeKey, recordNode, recordFoes, learnTier, tierMult, recordRun, newRun, scoreCatch, recordCatch, evaluate, backfill, foesFor, summary, reset, raw: () => brain, FEATURES };
+  const api = { features, predictWin, learnFight, nodeKey, recordNode, recordFoes, learnTier, tierMult, recordRun, newRun, scoreCatch, recordCatch, scoreItem, recordItem, isUsable: id => USABLE.has(id), heldEffect, evaluate, backfill, foesFor, summary, reset, raw: () => brain, FEATURES };
   root.__pokelikeBrain = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(typeof window !== "undefined" ? window : globalThis);
