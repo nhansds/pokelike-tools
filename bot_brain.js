@@ -37,7 +37,8 @@
     catch:      { dLevel: 0,   dTier: 0,    dHp: 0,     lost: 0,    foes: 0,   bias: 1, dTeam: 0.6 },
     question:   { dLevel: 0.4, dTier: 0,    dHp: -0.05, lost: 0.03, foes: 0,   bias: 2 },
     pokecenter: { dLevel: 0,   dTier: 0,    dHp: 0,     lost: 0,    foes: 0,   bias: 0 }, // HP gain is computed live
-    boss:       { dLevel: 0,   dTier: 0,    dHp: 0,     lost: 0,    foes: 3,   bias: 0 }
+    boss:       { dLevel: 0,   dTier: 0,    dHp: 0,     lost: 0,    foes: 3,   bias: 0 },
+    trade:      { dLevel: 0,   dTier: 0,    dHp: 0,     lost: 0,    foes: 0,   bias: -40 } // Wonder Trade: never wanted
   };
   const FIGHT_TYPES = new Set(["battle", "trainer"]);
 
@@ -190,7 +191,7 @@
     const gain = points * (e.dLevel * perLevel + dTier * perTier + dHp * perHp + dTeam * perMember);
     const risk = pLoss * DEATH;
     const total = Object.values(brain.nodes).reduce((s, v) => s + v.n, 0);
-    const explore = NODE_PRIORS[key] || NODE_PRIORS[type] ? EXPLORE * Math.sqrt(Math.log(2 + total) / (1 + e.n)) : 0;
+    const explore = type !== "trade" && (NODE_PRIORS[key] || NODE_PRIORS[type]) ? EXPLORE * Math.sqrt(Math.log(2 + total) / (1 + e.n)) : 0;
     const score = gain - risk + e.bias + explore;
     return { key, score, gain, risk, pWin, dLevel: e.dLevel, dTier, dHp, dTeam, explore, visits: e.n };
   }

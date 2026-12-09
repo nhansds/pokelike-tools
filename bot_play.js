@@ -24,7 +24,7 @@
   const STARTER_KEY = "pokelikeBotStarter"; // change later via localStorage; default is for testing
   const DEFAULT_STARTER = "Bulbasaur";
   // Screens where the human decides; the bot just waits and resumes when the screen changes.
-  const HUMAN_SCREENS = new Set(["catch-screen", "item-screen"]);
+  const HUMAN_SCREENS = new Set(["catch-screen", "item-screen", "swap-screen"]);
   const SKIP_BTN_RE = /\b(skip|no thanks|keep (my|current)|cancel|don.?t|leave|decline|pass)\b/i;
   const NEXT_BTN_RE = /^\s*(continue|next|ok|okay|done|close|skip|leave|confirm|take|keep|no thanks|got it)\b/i;
 
@@ -278,6 +278,7 @@
         // Move Tutor = a guaranteed move upgrade (TM), so it beats a wild battle while a Pokemon can still improve.
         case "move_tutor": return hurt ? 10 : tmWouldHelp() ? (lowestTier() < 1 ? 64 : 58) : 12;
         case "boss": return 70;
+        case "trade": return -40; // Wonder Trade: always avoided
         default: return 5;
       }
     };
@@ -541,13 +542,12 @@
         if (cont) { lastActionAt = Date.now(); clickEl(cont); note = `run ended: ${norm(cont.innerText).slice(0, 20) || "continue"}`; }
         else if (idleFor > 3000) return learn(screen);
         else note = "run ended: looking for continue";
-      } else if (screen === "swap-screen") {
-        // Always decline swaps.
-        const items = clickablesIn(document.getElementById(screen));
-        const skip = items.find(el => SKIP_BTN_RE.test(norm(el.innerText)) || SKIP_BTN_RE.test(el.id));
-        if (skip) { lastActionAt = Date.now(); clickEl(skip); note = `swap: skipped`; }
+      } else if (screen === "trade-screen") {
+        // Wonder Trade: always decline.
+        const skip = findButtonAnywhere(/\b(skip|no thanks|decline|leave|cancel|don.?t trade|keep)\b/i);
+        if (skip) { lastActionAt = Date.now(); clickEl(skip); note = "wonder trade: declined"; }
         else if (idleFor > 3000) return learn(screen);
-        else note = "swap: looking for skip";
+        else note = "wonder trade: looking for skip";
       } else if (screen === "badge-screen") {
         const btn = document.getElementById("btn-next-map");
         if (btn && visible(btn)) { lastActionAt = Date.now(); clickEl(btn); note = "next map"; }

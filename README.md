@@ -55,8 +55,8 @@ A small Chrome extension for [pokelike.xyz](https://pokelike.xyz/) that adds a f
 ## Play bot (experimental)
 
 Tick **Play bot** in the popup. It picks the starter (Bulbasaur by default), walks the map, takes the
-move-tier TM when it helps, skips swaps, clicks **Play Again** after a defeat, and stops at the badge target.
-Catch and item choices are left to you. It refuses to run in ranked mode or Soul Link.
+move-tier TM when it helps, declines Wonder Trades, clicks **Play Again** after a defeat, and stops at the badge target.
+Catch, item and team-swap choices are left to you for now. It refuses to run in ranked mode or Soul Link.
 
 **It learns from its own games** (stored in this browser's `localStorage` on pokelike.xyz, never uploaded):
 
