@@ -145,11 +145,43 @@
     return null;
   }
   // One row per team member, in the shape the brain's scoreItem wants.
+  // Foes that items should be judged against: the next gym's team (weight 1) and the two gyms after it.
+  function itemFoes() {
+    const out = [];
+    try {
+      const boss = bossNode();
+      const next = (boss && nodeFoes(boss, window.__pokelikeBrain)) || nextGym()?.team || [];
+      next.forEach(f => out.push({ ...f, w: 1 }));
+      const gyms = gymList().concat(eliteList());
+      const start = Math.min(Math.max(state.currentMap || 0, 0) + (atElite() ? state.eliteIndex || 0 : 0), Math.max(gyms.length - 1, 0));
+      gyms.slice(start + 1, start + 3).forEach((g, k) => (g.team || []).forEach(f => out.push({ ...f, w: 0.5 / (1 + k) })));
+    } catch (_) {}
+    return out.filter(f => f && (f.types || []).length);
+  }
+  // How a Pokemon lines up against those foes, for items whose value depends on it:
+  // seShare = share of foes its move hits super-effectively (Expert Belt), seTaken = share that hit it
+  // super-effectively (Red Card), slower = share that outspeed it (Quick Claw, King's Rock), scarfFlip =
+  // share it outspeeds only with +50% Speed (Choice Scarf).
+  function itemMatchup(m, mv, foes) {
+    if (!foes.length || !m) return {};
+    const eff = (t, types) => (types || []).reduce((x, d) => x * typeMult(t, d), 1);
+    const spd = statAt(m.baseStats?.speed || 65, m.level || 5);
+    let W = 0, se = 0, taken = 0, slower = 0, flip = 0;
+    for (const f of foes) {
+      const w = f.w || 1; W += w;
+      if (mv && eff(mv.type, f.types) > 1) se += w;
+      if ((f.types || []).some(t => eff(t, m.types) > 1)) taken += w;
+      const fs = statAt(f.baseStats?.speed || 65, f.level || m.level || 5);
+      if (fs >= spd) { slower += w; if (fs < spd * 1.5) flip += w; }
+    }
+    return { seShare: se / W, seTaken: taken / W, slower: slower / W, scarfFlip: flip / W };
+  }
   function holderRows() {
     const team = (state.team || []).filter(Boolean);
     const leadIdx = team.findIndex(m => m.currentHp > 0);
     let plan = null;
     try { plan = gymPlan(); } catch (_) {}
+    const foes = itemFoes();
     return team.map((m, idx) => {
       let mv = null;
       try { mv = getMoveForPokemon(m); } catch (_) {}
@@ -161,13 +193,18 @@
         const withM = moveHolding(m, { id: "metronome" });
         if (mv && withM && Number(mv.power) > 0) metronomeOff = 1.2 * Number(withM.power || 0) / Number(mv.power);
       } catch (_) {}
+      const carry = (() => { try { return carryScore({ id: m.speciesId, name: m.name, baseStats: statsOf(m.speciesId) }); } catch (_) { return 0; } })();
+      const gymW = plan ? plan.rows[idx].weight : undefined;
       return {
-        carry: (() => { try { return carryScore({ id: m.speciesId, name: m.name, baseStats: statsOf(m.speciesId) }); } catch (_) { return 0; } })(),
+        ...itemMatchup(m, mv, foes),
+        // Items mostly belong on the carry: the weight leans toward fast, hard-hitting Pokemon.
+        weightRaw: gymW, weight: gymW != null ? gymW * Math.max(0.6, Math.min(1.6, 1 + 0.25 * carry)) : undefined,
+        carry,
         metronomeOff, idx, lead: idx === leadIdx, name: m.nickname || m.name, level: m.level || 5, types: m.types || [],
         moveType: mv?.type || (m.types || [])[0], special: !!mv?.isSpecial, dual: (m.types || []).length > 1,
         canEvolve, canTm: m.currentHp > 0 && tierOf(m) < 2, heldId: m.heldItem?.id || null,
         fainted: !(m.currentHp > 0), hpFrac: m.maxHp ? Math.max(0, m.currentHp) / m.maxHp : 1,
-        weight: plan ? plan.rows[idx].weight : undefined, tmTiers: plan ? plan.rows[idx].tmTiers : undefined
+        tmTiers: plan ? plan.rows[idx].tmTiers : undefined
       };
     });
   }
@@ -1549,7 +1586,7 @@
       const wSum = later.reduce((a, _, k) => a + 1 / (1 + k), 0) || 1;
       return usable.map(h => {
         const m = team[h.idx];
-        const wNext = h.weight != null ? h.weight : h.lead ? 1 : 0.4;
+        const wNext = h.weightRaw != null ? h.weightRaw : h.lead ? 1 : 0.4;
         const wLater = later.length ? laterW[h.idx] / wSum : wNext;
         const carry = m ? carryScore({ id: m.speciesId, name: m.name, baseStats: statsOf(m.speciesId) }) : 0;
         const carryF = Math.max(0.4, Math.min(1.9, 1 + 0.35 * carry));

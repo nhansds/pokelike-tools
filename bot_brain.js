@@ -251,16 +251,16 @@
     metronome: h => ({ off: h.metronomeOff != null ? h.metronomeOff : h.dual ? 1.05 : 1.2 }), // dual types switch to their OTHER type, +20%
     scope_lens: () => ({ off: 1.15 }),   // +30% crit chance (x1.5 crits): about +15% damage
     wide_lens: () => ({ off: 1.2 }),     // +20% on all moves
-    expert_belt: () => ({ off: 1.3 }),   // +100% on super-effective hits only
+    expert_belt: h => ({ off: h.seShare != null ? 1 + Math.max(0.05, h.seShare) : 1.3 }), // +100% on super-effective hits: x2 on that share of foes
     lagging_tail: () => ({ off: 1.3, def: 0.6 }), // +100% damage, but always moves last: every foe gets a free hit (bad in runs so far)
-    quick_claw: () => ({ off: 1.06, def: 1.06 }), // 50% chance to move first
-    choice_scarf: () => ({ off: 1.12, def: 1.12 }), // +50% Speed: usually moves first, so it often KOs before being hit
-    kings_rock: () => ({ def: 1.15 }),   // 30% flinch on a hit (a foe loses turns)
+    quick_claw: h => { const v = 1 + 0.12 * (h.slower != null ? h.slower : 0.5); return { off: v, def: v }; }, // 50% to move first: only helps vs faster foes
+    choice_scarf: h => { const v = 1 + 0.25 * (h.scarfFlip != null ? h.scarfFlip : 0.5); return { off: v, def: v }; }, // +50% Speed: helps vs foes it then outspeeds
+    kings_rock: h => ({ def: 1 + 0.3 * (h.slower != null ? 1 - h.slower : 0.5) }), // 30% flinch: only when we hit first
     loaded_dice: () => ({ off: 0.98 }),  // 37%: +2 to every stat, else -1 to every stat: about even, but a gamble
     rocky_helmet: () => ({ off: 1.2 }),  // the attacker loses 12% of its max HP on every hit: extra damage
     leftovers: () => ({ def: 1.35 }),    // +10% max HP every round: a lot over a 3-foe fight
     assault_vest: () => ({ def: 1.22 }), // +50% Sp.Def (~half the hits are special)
-    red_card: () => ({ def: 1.12 }),     // -50% damage from super-effective hits only
+    red_card: h => ({ def: 1 / (1 - 0.5 * (h.seTaken != null ? h.seTaken : 0.25)) }), // -50% from super-effective hits: that share of foes
     light_ball: () => ({ def: 1.08 }),   // paralyzes the first foe that hits the holder, once per battle
     // Shell Bell: heals 15% of the damage dealt, so it grows with damage output. A fast, hard-hitting carry
     // that sweeps 2-3 foes heals a big share of its HP each battle (and HP carries over to the next node).
