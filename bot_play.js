@@ -377,6 +377,47 @@
   }
   // The foes a map node will throw at us, or null for nodes without a fight.
   const RIVAL_TYPES = new Set(["silver", "evilteam", "magma", "aqua", "rival_n"]);
+  // Rival Silver (Johto), read from the game's own data the way its doSilverNode builds the fight (read-only):
+  // encounter 1-4 on maps 2, 4, 6 and 8 (index 1, 3, 5, 7), his listed team at the game's enemy level, and his
+  // last Pokemon swapped for the starter line that counters ours, evolved for that level. It is a boss-style
+  // fight (losing ends the run) at the map's move tier, +4 levels on a win, and the whole team is healed
+  // (fainted ones too) afterwards.
+  function dexEntry(id) {
+    try { const d = window.__POKEDEX__; return d ? d[id] || Object.values(d).find(e => e && e.speciesId === id) || null : null; } catch (_) { return null; }
+  }
+  function mapMoveTier() {
+    try {
+      const fn = Object.getOwnPropertyNames(window).find(k => /^getMove.ierForMap$/.test(k)); // its "T" is not ASCII
+      const v = fn ? Number(window[fn](state.currentMap)) : NaN;
+      if (Number.isFinite(v)) return v;
+    } catch (_) {}
+    return nextGym()?.moveTier ?? 1;
+  }
+  function silverFoes() {
+    try {
+      if (typeof SILVER_ENCOUNTERS === "undefined" || !Array.isArray(SILVER_ENCOUNTERS) || !SILVER_ENCOUNTERS.length) return null;
+      const byMap = { 1: 0, 3: 1, 5: 2, 7: 3 };
+      const idx = Math.min(byMap[state.currentMap] ?? (state.silverBeaten || 0), SILVER_ENCOUNTERS.length - 1);
+      const enc = SILVER_ENCOUNTERS[idx];
+      if (!enc || !Array.isArray(enc.team) || !enc.team.length) return null;
+      const tier = mapMoveTier();
+      const lv = l => { try { const v = typeof slEnemyLevel === "function" ? Number(slEnemyLevel(l)) : l; return v > 0 ? v : l; } catch (_) { return l; } };
+      const row = (m, level) => {
+        const d = (!m.baseStats || !m.types) ? dexEntry(m.speciesId) : null;
+        return { name: m.name || d?.name, types: m.types || d?.types || [], level, baseStats: m.baseStats || d?.baseStats || null, speciesId: m.speciesId, moveTier: tier };
+      };
+      const foes = enc.team.map(m => row(m, lv(m.level)));
+      const line = typeof silverCounterLine === "function" ? silverCounterLine(state.starterSpeciesId) : null;
+      if (Array.isArray(line) && line.length) {
+        const last = foes.length - 1, level = foes[last].level;
+        let evoId = line[0].speciesId;
+        try { if (typeof resolveEvoForLevel === "function") evoId = resolveEvoForLevel(line[0].speciesId, level); } catch (_) {}
+        foes[last] = row(line.find(x => x.speciesId === evoId) || line[0], level);
+      }
+      foes.label = `Silver #${idx + 1}`;
+      return foes;
+    } catch (_) { return null; }
+  }
   function nodeFoes(n, b) {
     if (!n) return null;
     if (n.type === "boss") {
@@ -397,6 +438,7 @@
       const lvl = enemyLevelFor(n) || Math.round(((state.team || []).reduce((s, m) => s + (m.level || 5), 0) / Math.max(1, (state.team || []).length)) * 0.7);
       return [{ types: [], level: lvl + 3, baseStats: { hp: 100, atk: 110, def: 90, speed: 115, special: 135, spdef: 90 }, name: "legendary" }];
     }
+    if (n.type === "silver") { const f = silverFoes(); if (f) return f; }
     if (RIVAL_TYPES.has(n.type)) {
       // Rival / villain-team fights: a full trainer team a little above the map's level, types unknown.
       const lvl = enemyLevelFor(n) || Math.round(((state.team || []).reduce((s, m) => s + (m.level || 5), 0) / Math.max(1, (state.team || []).length)) * 0.85);
@@ -748,7 +790,7 @@
   function nodeFightEstimate(n, b) {
     let foes = null, fightX = null, pCap = null;
     try { foes = nodeFoes(n.type === "question" ? { ...n, type: "trainer" } : n, b); } catch (_) {}
-    fightX = foesFight(foes, false);
+    fightX = foesFight(foes, n.type === "silver");
     try { if (foes && foes[0] && foes[0].baseStats) { const sim = simulateGym(foes, false); if (sim) pCap = sim.p; } } catch (_) {}
     return { fightX, pCap };
   }
@@ -812,7 +854,7 @@
       }
       a.lv += Math.max(0, e.dLevel);
       a.h = Math.max(0.05, Math.min(1, acc.h + (e.dHp || 0)));
-      if (n.type === "pokecenter") { a.h = 1; a.healed = true; }
+      if (n.type === "pokecenter" || n.type === "silver") { a.h = 1; a.healed = true; } // Silver heals the team after a win
       if (ctx.canTm) a.tiers += (e.dTier || 0) * 2 / (alive + 1);
       // A held item is worth about half a move tier for its holder (more if someone holds nothing yet).
       if (n.type === "item") a.tiers += (freeHolders > a.items ? 0.5 : 0.15) * 2 / (alive + 1), a.items++;
@@ -925,7 +967,7 @@
       if (n.type === "trainer" || n.type === "battle" || n.type === "question" || n.type === "legendary" || RIVAL_TYPES.has(n.type)) {
         let foes = null;
         try { foes = nodeFoes(n.type === "question" ? { ...n, type: "trainer" } : n, b); } catch (_) {}
-        fightX = foesFight(foes, false);
+        fightX = foesFight(foes, n.type === "silver");
         // Only simulate when we know the foes' real stats (gyms); guessed stats made easy fights look like coin flips.
         try { if (foes && foes[0] && foes[0].baseStats) { const sim = simulateGym(foes, false); if (sim) pCap = sim.p; } } catch (_) {}
         if (n.type === "legendary") pCap = Math.pow(Math.min(pCap != null ? pCap : 1, fightX ? b.predictWin(fightX) : 0.9), LEGENDARY_POW);
@@ -1617,7 +1659,7 @@
         if (!node) return halt("no accessible map nodes");
         const foes = nodeFoes(node, window.__pokelikeBrain);
         if (foes && typeof swapPartyLeadWith === "function" && chosenArranged !== `${state.runSeed}:${state.currentMap}:${node.id}`) {
-          const what = node.type === "boss" ? `${nextGym()?.elite ? "Elite Four" : "gym"} (${nextGym()?.type || "?"})` : node.type === "trainer" ? `trainer (${(trainerTypes(node) || []).join("/") || "?"})` : "wild battle";
+          const what = node.type === "boss" ? `${nextGym()?.elite ? "Elite Four" : "gym"} (${nextGym()?.type || "?"})` : node.type === "trainer" ? `trainer (${(trainerTypes(node) || []).join("/") || "?"})` : foes.label || (RIVAL_TYPES.has(node.type) ? node.type : "wild battle");
           chosenArranged = `${state.runSeed}:${state.currentMap}:${node.id}`;
           let changed = false;
           try { changed = arrangeItemsFor(foes, what); } catch (e) { console.warn("[Pokelike Bot] item swap error", e); }
