@@ -456,7 +456,9 @@
       perMember: -brain.w[5] * Math.log((n + 1) / n) * (1 + 2 * (1 - (ctx.pBossHealed != null ? ctx.pBossHealed : 0.5)) * (n <= 3 ? 1 : 0.5)),
       perHp: brain.w[4],
       death: DEATH,
-      carry: DEATH * 0.08, // what levels, move tiers and members are worth for the gyms after this one (capped in the planner)
+      // Each map's gym starts near 0% for us (we arrive under-levelled), so levels carried into the next map
+      // are worth more than they were (was 0.08).
+      carry: DEATH * 0.15, // what levels, move tiers and members are worth for the gyms after this one (capped in the planner)
       expected: key => expected(key),
       nodeKey
     };

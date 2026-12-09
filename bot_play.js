@@ -816,20 +816,21 @@
   // Cap on a fight's win chance from the simulation. With real foe stats (gyms, trainers' species, Silver)
   // the simulation is trusted fully. With guessed stats (wild Pokemon) it only vetoes: when it says we lose,
   // e.g. a lone Pokemon at 8% HP, the fight is no longer "safe" whatever the averaged model says.
-  function fightCap(foes) {
+  function fightCap(foes, healed) {
     if (!foes || !foes.length) return null;
-    if (foes[0] && foes[0].baseStats) { const sim = simulateGym(foes, false); return sim ? sim.p : null; }
+    if (foes[0] && foes[0].baseStats) { const sim = simulateGym(foes, !!healed); return sim ? sim.p : null; }
     // Guessed foes: play it out once in the order we'd use (simOnce fills in typical stats).
-    const best = bestOrder(foes, false);
-    const sim = best && best.order ? simOnce(foes, false, best.order) : null;
+    const best = bestOrder(foes, !!healed);
+    const sim = best && best.order ? simOnce(foes, !!healed, best.order) : null;
     if (!sim) return null;
     return sim.won ? Math.min(1, sim.p + 0.1) : Math.min(1, sim.p + 0.25);
   }
-  function nodeFightEstimate(n, b) {
+  // healed = as if the team were at full HP (a Pokemon Center earlier on the path).
+  function nodeFightEstimate(n, b, healed) {
     let foes = null, fightX = null, pCap = null;
     try { foes = nodeFoes(n.type === "question" ? { ...n, type: "trainer" } : n, b); } catch (_) {}
-    fightX = foesFight(foes, n.type === "silver");
-    try { pCap = fightCap(foes); } catch (_) {}
+    fightX = foesFight(foes, n.type === "silver", healed);
+    try { pCap = fightCap(foes, healed); } catch (_) {}
     return { fightX, pCap };
   }
 
@@ -854,14 +855,15 @@
     const hpSlope = hpNow < 0.97 && zHealed > zNow ? Math.max((zHealed - zNow) / (1 - hpNow), P.perHp * 0.5) : P.perHp;
     const bossZ = h => zHealed - hpSlope * (1 - h);
     const fightCache = {};
-    const fightP = n => {
-      if (!(n.id in fightCache)) {
-        const { fightX, pCap } = nodeFightEstimate(n, b);
+    const fightP = (n, healed) => {
+      const k = n.id + (healed ? ":healed" : "");
+      if (!(k in fightCache)) {
+        const { fightX, pCap } = nodeFightEstimate(n, b, healed);
         let p = Math.min(fightX ? b.predictWin(fightX) : 0.95, pCap != null ? pCap : 1);
         if (n.type === "legendary") p = Math.pow(p, LEGENDARY_POW);
-        fightCache[n.id] = p;
+        fightCache[k] = p;
       }
-      return fightCache[n.id];
+      return fightCache[k];
     };
     const qShare = (() => { const q = P.expected("question"), t = P.expected("trainer"); return Math.min(0.7, Math.max(0.25, t.dLevel > 0 ? q.dLevel / t.dLevel : 0.4)); })();
     const alive = Math.max(1, (ctx.teamSize || 1) - (ctx.fainted || 0));
@@ -876,14 +878,17 @@
         const pBoss = sig(bossZ(acc.h) + P.perLevel * acc.lv + P.perTier * acc.tiers + P.perMember * acc.members);
         // Arriving hurt makes the gym less sure than the averaged model says (bosses hit hard): cap it.
         const pB = Math.min(pBoss, 1 - 0.2 * (1 - acc.h));
-        const later = Math.min(2.5, P.perLevel * acc.lv + P.perTier * acc.tiers + P.perMember * acc.members);
+        const later = Math.min(3.5, P.perLevel * acc.lv + P.perTier * acc.tiers + P.perMember * acc.members);
         return { u: acc.surv * (P.death * pB + P.carry * later) + acc.bias, pBoss: pB, surv: acc.surv, lv: acc.lv, h: acc.h, path: acc.path.concat(n.type) };
       }
       const a = { ...acc, path: acc.path.concat(n.type) };
       const key = P.nodeKey(n.type, ctx.canTm);
       const e = P.expected(key);
       if (n.type === "battle" || n.type === "trainer" || n.type === "question" || n.type === "legendary" || RIVAL_TYPES.has(n.type)) {
-        let z = logit(fightP(n)) + P.perLevel * acc.lv + P.perHp * (acc.h - hpNow);
+        // After a Pokemon Center (or Silver) on the path, judge the fight from full HP: the estimate at
+        // today's HP (e.g. 20%) says "lost" and no HP term can undo that, so center -> Silver looked deadly.
+        let z = acc.healed ? logit(fightP(n, true)) + P.perLevel * acc.lv + P.perHp * (acc.h - 1)
+                           : logit(fightP(n)) + P.perLevel * acc.lv + P.perHp * (acc.h - hpNow);
         // Fainted members are no backup until healed.
         let p = sig(z);
         if (firstFainted && !acc.healed) p = Math.pow(p, 1 + ctx.fainted / alive);
