@@ -322,7 +322,9 @@
       pWin = predictWin(fightX);
       pLoss = 1 - pWin;
     }
-    const gain = points * (e.dLevel * perLevel + dTier * perTier + dHp * perHp + dTeam * perMember);
+    let gain = points * (e.dLevel * perLevel + dTier * perTier + dHp * perHp + dTeam * perMember);
+    // Healing is worth at least what it adds to our chance of beating the gym (fainted members included).
+    if (type === "pokecenter" && ctx.pBossHealed != null) gain = Math.max(gain, DEATH * Math.max(0, ctx.pBossHealed - pBoss));
     const risk = pLoss * DEATH;
     const total = Object.values(brain.nodes).reduce((s, v) => s + v.n, 0);
     const explore = type !== "trade" && (NODE_PRIORS[key] || NODE_PRIORS[type]) ? EXPLORE * Math.sqrt(Math.log(2 + total) / (1 + e.n)) : 0;

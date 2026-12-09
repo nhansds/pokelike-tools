@@ -233,14 +233,18 @@
     const team = (state.team || []).filter(Boolean);
     const alive = team.filter(m => m.currentHp > 0);
     const boss = bossNode();
-    const bossX = boss ? foesFight(nodeFoes(boss, b), true) : null;
+    const bossFoes = boss ? nodeFoes(boss, b) : null;
+    const bossX = bossFoes ? foesFight(bossFoes, true) : null;
+    const bossHealedX = bossFoes ? foesFight(bossFoes, true, true) : null;
     return {
       avgLevel: alive.length ? alive.reduce((s, m) => s + m.level, 0) / alive.length : 5,
       hpMean: team.length ? team.reduce((s, m) => s + (m.maxHp ? Math.max(0, m.currentHp) / m.maxHp : 1), 0) / team.length : 1,
       canTm: tmWouldHelp(),
       teamSize: team.length,
       teamRoom: (state.maxTeamSize || 6) - team.length,
-      pBoss: bossX ? b.predictWin(bossX) : 0.5
+      pBoss: bossX ? b.predictWin(bossX) : 0.5,
+      pBossHealed: bossHealedX ? b.predictWin(bossHealedX) : null,
+      fainted: team.filter(m => !(m.currentHp > 0)).length
     };
   }
   // ---- Lead choice: who should fight first ----
@@ -287,11 +291,11 @@
   }
   // Best team slot to lead against these foes. Prefers healthy Pokemon; returns { idx, gain } where gain is
   // how much stronger that lead is than the current one.
-  function bestLead(foes) {
+  function bestLead(foes, healed) {
     const team = (state.team || []).filter(Boolean);
-    const alive = team.map((m, i) => ({ m, i })).filter(x => x.m.currentHp > 0);
+    const alive = team.map((m, i) => ({ m, i })).filter(x => healed || x.m.currentHp > 0);
     if (!alive.length) return { idx: 0, gain: 1 };
-    const hp = m => (m.maxHp ? m.currentHp / m.maxHp : 1);
+    const hp = m => (healed ? 1 : m.maxHp ? m.currentHp / m.maxHp : 1);
     const healthy = alive.filter(x => hp(x.m) >= 0.4);
     const pool = healthy.length ? healthy : alive;
     const score = x => strengthVs(x.m, foes) * (0.4 + 0.6 * hp(x.m));
@@ -305,16 +309,25 @@
     if (!(idx > 0) || idx >= rows.length) return rows;
     const r = rows.slice(); const [x] = r.splice(idx, 1); r.unshift(x); return r;
   }
-  function foesFight(foes, boss) {
+  // healed = predict as if the whole team were at full HP (what a Pokemon Center would give us).
+  function foesFight(foes, boss, healed) {
     if (!foes || !foes.length) return null;
-    const lead = bestLead(foes);
-    return window.__pokelikeBrain.features({ mine: teamRowsLed(lead.idx), enemy: foes.map(f => ({ ...f, hpFrac: 1, move: null })), boss }, typeMult);
+    const lead = bestLead(foes, healed);
+    let mine = teamRowsLed(lead.idx);
+    if (healed) mine = mine.map(r => ({ ...r, hpFrac: 1 }));
+    return window.__pokelikeBrain.features({ mine, enemy: foes.map(f => ({ ...f, hpFrac: 1, move: null })), boss }, typeMult);
   }
 
   function pickNodeLearned(b) {
     const nodes = getAccessibleNodes(state.map);
     if (!nodes.length) return null;
     const ctx = decisionContext(b);
+    // Safety first: with a fainted member or a badly hurt team, always take an available Pokemon Center.
+    const center = nodes.find(n => n.type === "pokecenter");
+    if (center && (ctx.fainted > 0 || ctx.hpMean < OPTIONS.healBelow)) {
+      console.log(`[Pokelike Bot] route -> pokecenter ${center.id} (${ctx.fainted} fainted, HP ${(ctx.hpMean * 100).toFixed(0)}%, gym win ${(ctx.pBoss * 100).toFixed(0)}% -> ${ctx.pBossHealed != null ? (ctx.pBossHealed * 100).toFixed(0) : "?"}% healed)`);
+      return center;
+    }
     const rows = nodes.map(n => {
       let fightX = null;
       if (n.type === "trainer" || n.type === "battle") fightX = foesFight(nodeFoes(n, b), false);
