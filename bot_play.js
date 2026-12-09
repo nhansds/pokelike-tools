@@ -899,7 +899,10 @@
       if (ctx.teamRoom > 0 && a.members < ctx.teamRoom) a.members += e.dTeam || 0;
       // Later gyms (and Silver) bring bigger teams: a small team falls behind even when this gym looks safe.
       // Aim for about two members more than our badge count; each catch short of that is worth ~6% of a badge.
-      if (n.type === "catch" && ctx.teamRoom > 0 && (ctx.teamSize || 1) + acc.members < Math.min(6, 2 + (state.badges || 0))) a.bias += 0.06 * P.death;
+      // Small teams keep dying in Johto (a lone starter at map 3), so a catch is worth a lot while the team is
+      // under 3 + badges members, more the further under it is.
+      { const size = (ctx.teamSize || 1) + acc.members, want = Math.min(6, 3 + (state.badges || 0));
+        if (n.type === "catch" && ctx.teamRoom > 0 && size < want) a.bias += Math.min(0.3, 0.1 * (want - size)) * P.death; }
       a.bias += n.type === "trade" ? -0.5 : 0; // the Wonder Trade is declined, so the node is a free step
       // A beaten legendary joins the team: a new member far stronger than a normal catch (worth about
       // two move tiers on top). Only counted on paths where we win the fight (surv already holds the risk).
