@@ -107,6 +107,31 @@
     return nodes.map(n => ({ n, s: score(n) + Math.random() })).sort((a, b) => b.s - a.s)[0].n;
   }
 
+  // Read-only fight logger: records the enemy team the game passes to runBattleScreen, then calls the original unchanged.
+  function installFightLogger() {
+    if (typeof window.runBattleScreen !== "function" || window.__pokelikeBotOrigRunBattleScreen) return;
+    const orig = window.runBattleScreen;
+    window.__pokelikeBotOrigRunBattleScreen = orig;
+    window.__pokelikeBotFights = window.__pokelikeBotFights || [];
+    window.runBattleScreen = function (enemyTeam, ...rest) {
+      try {
+        const row = m => `${m.name} Lv${m.level} [${(m.types || []).join("/")}] ${m.maxHp}hp`;
+        const mine = (state.team || []).map(row);
+        const enemy = (enemyTeam || []).map(row);
+        const entry = { t: new Date().toISOString(), map: state.currentMap, node: state.currentNode?.type, label: typeof rest[3] === "string" ? rest[3] : "", enemy, mine };
+        window.__pokelikeBotFights.push(entry);
+        console.log(`[Pokelike Bot] FIGHT (${entry.node}${entry.label ? " - " + entry.label : ""})\n  enemy: ${enemy.join(" | ")}\n  mine:  ${mine.join(" | ")}`);
+      } catch (e) { console.warn("[Pokelike Bot] fight log failed", e); }
+      return orig.call(this, enemyTeam, ...rest);
+    };
+  }
+  function removeFightLogger() {
+    if (window.__pokelikeBotOrigRunBattleScreen) {
+      window.runBattleScreen = window.__pokelikeBotOrigRunBattleScreen;
+      delete window.__pokelikeBotOrigRunBattleScreen;
+    }
+  }
+
   function createBot() {
     let running = false;
     let timer = null;
@@ -235,8 +260,9 @@
     }
 
     return {
-      start() { if (running) return; running = true; lastChangeAt = Date.now(); console.log(`[Pokelike Bot] v${VERSION} started`); timer = setTimeout(tick, 200); },
-      stop(reason = "disabled") { running = false; clearTimeout(timer); document.getElementById("pokelike-bot-badge")?.remove(); console.log(`[Pokelike Bot] ${reason}`); },
+      start() { if (running) return; running = true; installFightLogger(); lastChangeAt = Date.now(); console.log(`[Pokelike Bot] v${VERSION} started`); timer = setTimeout(tick, 200); },
+      stop(reason = "disabled") { running = false; removeFightLogger(); clearTimeout(timer); document.getElementById("pokelike-bot-badge")?.remove(); console.log(`[Pokelike Bot] ${reason}`); },
+      fights() { return window.__pokelikeBotFights || []; },
       status() { return { running, screen: screenId(), note, badges: state?.badges, target: targetBadges() }; }
     };
   }
