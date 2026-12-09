@@ -299,7 +299,9 @@
   // ---- Decisions ----
   // ctx: { avgLevel, hpMean (0..1), canTm, teamSize, teamRoom, pBoss (predicted chance to beat the gym now) }
   // fightX: for battle/trainer nodes, the feature vector of the expected fight (or null if unknown).
-  function evaluate({ type, fightX }, ctx) {
+  // A lost fight ends the run, so risk counts extra (the bot plays it safe).
+  const CAUTION = 1.5;
+  function evaluate({ type, fightX, pCap }, ctx) {
     const key = nodeKey(type, ctx.canTm);
     const e = expected(key);
     const L = Math.max(ctx.avgLevel || 5, 1);
@@ -318,14 +320,14 @@
     const dHp = type === "pokecenter" ? Math.max(0, 1 - (ctx.hpMean == null ? 1 : ctx.hpMean)) : e.dHp;
     let pLoss = e.lost;
     let pWin = null;
-    if (FIGHT_TYPES.has(type) && fightX) {
-      pWin = predictWin(fightX);
+    if (FIGHT_TYPES.has(type) && (fightX || pCap != null)) {
+      pWin = Math.min(fightX ? predictWin(fightX) : 1, pCap != null ? pCap : 1); // the more careful estimate
       pLoss = 1 - pWin;
     }
     let gain = points * (e.dLevel * perLevel + dTier * perTier + dHp * perHp + dTeam * perMember);
     // Healing is worth at least what it adds to our chance of beating the gym (fainted members included).
     if (type === "pokecenter" && ctx.pBossHealed != null) gain = Math.max(gain, DEATH * Math.max(0, ctx.pBossHealed - pBoss));
-    const risk = pLoss * DEATH;
+    const risk = pLoss * DEATH * CAUTION;
     const total = Object.values(brain.nodes).reduce((s, v) => s + v.n, 0);
     const explore = type !== "trade" && (NODE_PRIORS[key] || NODE_PRIORS[type]) ? EXPLORE * Math.sqrt(Math.log(2 + total) / (1 + e.n)) : 0;
     const score = gain - risk + e.bias + explore;

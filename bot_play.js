@@ -4,7 +4,7 @@
     tickMs: 500,
     stuckMs: 25000,
     battleStuckMs: 90000,
-    healBelow: 0.6,
+    healBelow: 0.7,
     maxAutoRuns: 30, // stop after this many defeats in a row so a bad setup cannot loop forever
     // Trainer matchup thresholds on the team strength score (1 = even). Tune these after a few fights.
     avoidBelow: 0.6,
@@ -348,8 +348,11 @@
     const stab = (att.types || []).includes(mv.type) ? 1.5 : 1;
     return ((((2 * att.level) / 5 + 2) * Number(mv.power) * A / Math.max(D, 1)) / 50 + 2) * stab * eff;
   }
+  // Typical stats for a foe we only know by types and level (trainers, wild Pokemon).
+  const DEFAULT_BS = { hp: 60, atk: 70, def: 65, speed: 65, special: 65, spdef: 65 };
   function simulateGym(foes, healed) {
-    if (!foes || !foes.length || !foes[0].baseStats) return null;
+    if (!foes || !foes.length) return null;
+    foes = foes.map(f => (f.baseStats ? f : { ...f, baseStats: DEFAULT_BS, types: f.types && f.types.length ? f.types : ["Normal"] }));
     const team = (state.team || []).filter(Boolean);
     const lead = bestLead(foes, healed).idx;
     const order = [lead, ...team.map((_, i) => i).filter(i => i !== lead)];
@@ -395,8 +398,14 @@
     }
     const rows = nodes.map(n => {
       let fightX = null;
-      if (n.type === "trainer" || n.type === "battle") fightX = foesFight(nodeFoes(n, b), false);
-      const ev = b.evaluate({ type: n.type, fightX }, ctx);
+      let pCap = null;
+      if (n.type === "trainer" || n.type === "battle") {
+        const foes = nodeFoes(n, b);
+        fightX = foesFight(foes, false);
+        // Only simulate when we know the foes' real stats (gyms); guessed stats made easy fights look like coin flips.
+        try { if (foes && foes[0] && foes[0].baseStats) { const sim = simulateGym(foes, false); if (sim) pCap = sim.p; } } catch (_) {}
+      }
+      const ev = b.evaluate({ type: n.type, fightX, pCap }, ctx);
       return { n, ev, s: ev.score + Math.random() * 0.5 };
     }).sort((a, z) => z.s - a.s);
     console.log(`[Pokelike Bot] route (gym win ${(ctx.pBoss * 100).toFixed(0)}%${ctx.sim ? ` [sim: ${ctx.sim.ours.join(", ")} vs ${ctx.sim.theirs.join(", ")}]` : ""}, HP ${(ctx.hpMean * 100).toFixed(0)}%) -> ` +
@@ -1009,7 +1018,7 @@
         const foes = nodeFoes(node, window.__pokelikeBrain);
         if (foes && typeof swapPartyLeadWith === "function") {
           const lead = bestLead(foes);
-          if (lead.idx > 0 && lead.gain > 1.1) {
+          if (lead.idx > 0 && lead.gain > 1.03) {
             swapPartyLeadWith(lead.idx);
             chosen = { id: node.id, at: Date.now() };
             lastActionAt = Date.now();
@@ -1018,6 +1027,7 @@
             note = `lead -> ${lead.name} for ${what}`;
             return badge(`Bot on (v${VERSION}) - ${note}`);
           }
+          if (node.type !== "battle") console.log(`[Pokelike Bot] lead for ${node.type === "boss" ? "gym" : "trainer (" + ((foes[0].types || []).join("/") || "?") + ")"}: keeping ${lead.cur}`);
         }
         lastActionAt = Date.now();
         defeats = 0; // the run is playing normally, so earlier defeats were ordinary losses, not a broken loop
