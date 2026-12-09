@@ -174,12 +174,52 @@
     if (!atkTypes?.length || !defTypes?.length) return 1;
     return Math.max(...atkTypes.map(a => defTypes.reduce((acc, d) => acc * typeMult(a, d), 1)));
   }
+  // The game keys trainers by their sprite name ("teamRocket", "policeman", ...); the map node stores it.
+  function trainerKey(node) { return (node && node.trainerSprite) || "aceTrainer"; }
   function trainerTypes(node) {
     try {
-      const t = typeof trainerSpecialtyTypes === "function" ? trainerSpecialtyTypes(node) : null;
-      if (Array.isArray(t) && t.length) return t.map(String);
-    } catch (_) {}
-    return null;
+      if (typeof trainerSpecialtyTypes !== "function") return null;
+      const t = trainerSpecialtyTypes(trainerKey(node)); // returns a Set, or null for "various"
+      const arr = t ? Array.from(t).map(String).filter(Boolean) : [];
+      // The label is lower case; the type chart uses "Fire", "Water", ...
+      return arr.length ? arr.map(x => x.charAt(0).toUpperCase() + x.slice(1).toLowerCase()) : null;
+    } catch (_) { return null; }
+  }
+  // Team size the game gives story-mode trainers: 1 on the first map, 2 on maps 2-3, then 3.
+  function trainerTeamSize() {
+    if (state.isEndlessMode) return null;
+    const m = state.currentMap || 0;
+    return m === 0 ? 1 : m <= 2 ? 2 : 3;
+  }
+  // The Pokemon this trainer can field at this level, read from the game's own trainer list (no randomness
+  // is used, so nothing about the run changes): each species in the trainer's pool that can appear at
+  // this level, evolved the way the game evolves it. Returns [{ name, types, baseStats, level }] or null.
+  function trainerCandidates(node, lvl) {
+    try {
+      const key = trainerKey(node);
+      const cfg = (typeof TRAINER_BATTLE_CONFIG !== "undefined" && TRAINER_BATTLE_CONFIG[key])
+        || (typeof KALOS_TRAINER_CONFIG !== "undefined" && KALOS_TRAINER_CONFIG[key])
+        || (typeof TRAINER_BATTLE_CONFIG !== "undefined" && TRAINER_BATTLE_CONFIG.aceTrainer);
+      if (!cfg) return null;
+      const anyGen = state.gen2Mode || state.gen3Mode || state.gen4Mode || state.gen5Mode || state.gen6Mode;
+      // Only the classic (Kanto) pool is certain; other regions use pools we can't name reliably.
+      let pool = state.gen2Mode && Array.isArray(cfg.gen2Pool) ? cfg.gen2Pool : !anyGen ? cfg.pool : null;
+      if (!Array.isArray(pool) || !pool.length) return null;
+      let ids = [...new Set(pool)];
+      if (typeof minLevelForSpecies === "function") {
+        const ok = ids.filter(id => minLevelForSpecies(id) <= lvl);
+        if (ok.length) ids = ok;
+      }
+      if (typeof resolveEvoForLevel === "function") ids = [...new Set(ids.map(id => { try { const r = resolveEvoForLevel(id, lvl); return typeof r === "number" ? r : id; } catch (_) { return id; } }))];
+      const out = [];
+      for (const id of ids) {
+        let e = null;
+        try { e = typeof getStaticPokedexEntry === "function" ? getStaticPokedexEntry(id) : null; } catch (_) {}
+        if (!e && window.__POKEDEX__) e = window.__POKEDEX__[id];
+        if (e && e.baseStats && Array.isArray(e.types)) out.push({ name: e.name, types: e.types, baseStats: e.baseStats, speciesId: id, level: lvl });
+      }
+      return out.length ? out : null;
+    } catch (_) { return null; }
   }
   function enemyLevelFor(node) {
     for (const fn of ["trainerFightLevel", "getLevelForNode"]) {
@@ -302,8 +342,17 @@
     if (n.type === "trainer" || n.type === "battle") {
       const lvl = enemyLevelFor(n);
       if (!lvl) return null;
-      const types = n.type === "trainer" ? (trainerTypes(n) || []) : [];
-      return Array.from({ length: n.type === "trainer" ? (b ? b.foesFor("trainer") : 2) : 1 }, () => ({ types, level: lvl }));
+      if (n.type === "trainer") {
+        const count = trainerTeamSize() || (b ? b.foesFor("trainer") : 2);
+        // Every species the trainer could bring, each counted once; the fight model averages over them.
+        const cands = trainerCandidates(n, lvl);
+        if (cands) { cands.count = count; return cands; }
+        const types = trainerTypes(n) || [];
+        const foes = Array.from({ length: count }, () => ({ types, level: lvl }));
+        foes.count = count;
+        return foes;
+      }
+      return [{ types: [], level: lvl }];
     }
     return null;
   }
@@ -333,7 +382,7 @@
     const lead = bestLead(foes, healed);
     let mine = teamRowsLed(lead.idx);
     if (healed) mine = mine.map(r => ({ ...r, hpFrac: 1 }));
-    return window.__pokelikeBrain.features({ mine, enemy: foes.map(f => ({ ...f, hpFrac: 1, move: null })), boss }, typeMult);
+    return window.__pokelikeBrain.features({ mine, enemy: foes.map(f => ({ ...f, hpFrac: 1, move: null })), boss, count: foes.count }, typeMult);
   }
 
   // ---- Gym fight simulation ----

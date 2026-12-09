@@ -128,7 +128,7 @@
     return Math.tanh(3 * (sa - se) / (sa + se));
   }
 
-  function features({ mine, enemy, boss }, typeMult) {
+  function features({ mine, enemy, boss, count }, typeMult) {
     const us = (mine || []).filter(m => m && (m.hpFrac == null || m.hpFrac > 0));
     const them = (enemy || []).filter(Boolean);
     if (!us.length || !them.length) return null;
@@ -142,7 +142,8 @@
     const ours = safeLog(mean(them.map(e => offense(lead, e, typeMult))));
     const theirs = safeLog(mean(them.map(e => offense(e, lead, typeMult))));
     const hp = (lead.hpFrac == null ? 1 : lead.hpFrac) - 1;
-    const size = safeLog(them.length / us.length);
+    // count: real team size when `enemy` lists possible species rather than the actual team
+    const size = safeLog((count || them.length) / us.length);
     return [1, lv, ours, theirs, hp, size, boss ? 1 : 0, spd];
   }
 
