@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = "0.5.5";
+  const VERSION = "0.5.6";
   const OPTIONS = {
     tickMs: 500,
     stuckMs: 25000,
@@ -1526,12 +1526,22 @@
   //   relics   each held relic that needs, only works for, or is marked good with one of its types
   //   speed    with relics that pay off for fast Pokemon, a fast catch is worth more (and a slow one less)
   const SPEED_RELICS = new Set(["lead_speed", "speed_start", "speed_diff", "flying_speed", "st_flying_memory", "flying_dodge", "ground_outspeed_dmg", "flying_stage_dmg", "st_flying_gem", "z_flying"]);
-  // Trait weight: what the trait does, what we've learned about it, and x1.6 when it is one of the carry's
-  // (usually the starter's) own types - those tiers buff the Pokemon that wins the fights.
-  const CARRY_TRAIT_X = 1.6;
-  function traitW(type) {
+  // Trait weight: what the trait does, what we've learned about it, and how much it helps the carry (usually the
+  // starter). Traits work for the whole party, not only Pokemon of that type, so what matters is the carry's needs:
+  //   Flying (+Speed stages for us) and Ground (-Speed for them) help a slow carry and do little for a fast one
+  //     (Aerodactyl at 130 Speed already moves first) - relics that need Speed boosts still add their own bonus.
+  //   Fire, Dragon, Electric, Dark, Ghost, Grass, Ice make the carry hit harder or heal it: more for a carry.
+  const OFFENSE_TRAITS = new Set(["Fire", "Dragon", "Electric", "Dark", "Ghost", "Grass", "Ice"]);
+  function traitFit(type) {
     const carry = towerCarry();
-    return (TRAIT_W[type] ?? 1) * (1 + towerLearned("traits", type)) * (carry && (carry.types || []).includes(type) ? CARRY_TRAIT_X : 1);
+    const bs = carry && (carry.baseStats || statsOf(carry.speciesId));
+    if (!bs) return 1;
+    if (type === "Flying" || type === "Ground") return Math.max(0.25, Math.min(1.3, (115 - (bs.speed || 70)) / 45));
+    if (OFFENSE_TRAITS.has(type)) return 1.2;
+    return 1;
+  }
+  function traitW(type) {
+    return (TRAIT_W[type] ?? 1) * (1 + towerLearned("traits", type)) * traitFit(type);
   }
   // In the tower one carry does the work; the rest of the team is there for traits. So a catch's own carry
   // potential counts for less (40%) than in story mode, and traits (towerTraitBonus) for more.
@@ -1544,7 +1554,6 @@
   function towerTraitBonus(types, info, card) {
     if (!isTower()) return 0;
     types = types || [];
-    const carryTypes = towerCarry()?.types || [];
     const teamTiers = teamTraitTiers();
     let v = 0;
     const add = (type, isNew, progress) => {
@@ -1560,7 +1569,6 @@
       const c = teamTypeCounts(state.team);
       for (const t of types) { const n = c[t] || 0; add(t, (n + 1) % 2 === 0, 0.5); }
     }
-    for (const t of types) if (carryTypes.includes(t)) v += 0.25;
     try {
       const need = typeof PASSIVE_REQUIRED_TYPE !== "undefined" ? PASSIVE_REQUIRED_TYPE : {};
       const syn = typeof PASSIVE_SYNERGY_TYPES !== "undefined" ? PASSIVE_SYNERGY_TYPES : {};

@@ -183,10 +183,10 @@ test("Catch reroll: rerolls the weak cards (never the best), then catches the be
   check(r.log.length >= 2 && !!r.caught && r.log.every(x => !x.startsWith(r.caught)) && r.dec.filter(x => x.startsWith("reroll")).length === r.log.length && r.dec.includes(`catch:${r.caught}`), JSON.stringify(r));
 });
 
-test("Trait weights: a Flying tier beats a Steel tier; a Flying tier is worth more when Flying Gem is waiting on it", async (page, check) => {
+test("Trait weights: with a slow carry a Flying tier beats a Steel tier; a Flying tier is worth more when Flying Gem is waiting on it", async (page, check) => {
   await tower(page);
   const r = await page.evaluate(() => {
-    const carry = mon(65, 12, 1, 0); carry._isStarter = true; state.team = [carry, mon(16, 10, 1, 0), mon(81, 10, 1, 0)]; // Alakazam carry
+    const carry = mon(7, 12, 1, 0); carry._isStarter = true; state.team = [carry, mon(16, 10, 1, 0), mon(81, 10, 1, 0)]; // slow Squirtle carry
     const fly = [{ type: "Flying", have: 2, next: 4, tier: 1, isNew: true }], steel = [{ type: "Steel", have: 2, next: 4, tier: 1, isNew: true }];
     const a = { fly: __t.towerTraitBonus(["Flying"], fly), steel: __t.towerTraitBonus(["Steel"], steel) };
     state.passives = [{ id: "st_flying_gem" }]; a.flyGem = __t.towerTraitBonus(["Flying"], fly);
@@ -281,13 +281,23 @@ test("Tower catches: a type that completes a trait tier beats a stronger Pokemon
   const r = await page.evaluate(() => {
     const carry = mon(142, 20, 1, 0); carry._isStarter = true; state.team = [carry, mon(99, 18, 1, 0)];
     const kin = { types: ["Water"], traitInfo: [{ type: "Water", have: 1, next: 2, tier: 0, isNew: false }] };
-    const pid = { types: ["Normal", "Flying"], traitInfo: [{ type: "Flying", have: 2, next: 2, tier: 1, isNew: true }] };
+    const pid = { types: ["Fire"], traitInfo: [{ type: "Fire", have: 2, next: 2, tier: 1, isNew: true }] };
     const rk = { score: 1.45, carry: 0.8, potential: 0.5 }, rp = { score: -0.6, carry: -0.3, potential: -0.3 };
     const tower = { kin: __t.catchTotal(rk, kin), pid: __t.catchTotal(rp, pid) };
     state.isEndlessMode = false;
     return { tower, story: { kin: __t.catchTotal(rk, kin), pid: __t.catchTotal(rp, pid) } };
   });
   check(r.tower.pid > r.tower.kin && r.story.kin > r.story.pid, JSON.stringify(r));
+});
+
+test("Traits by carry fit: Flying (Speed) is worth little to fast Aerodactyl, much more to a slow carry; Fire helps both", async (page, check) => {
+  await tower(page);
+  const r = await page.evaluate(() => {
+    const one = t => [{ type: t, have: 2, next: 2, tier: 1, isNew: true }];
+    const run = id => { const c = mon(id, 20, 1, 0); c._isStarter = true; state.team = [c]; return { fly: __t.towerTraitBonus(["Flying"], one("Flying")), fire: __t.towerTraitBonus(["Fire"], one("Fire")) }; };
+    return { aero: run(142), slow: run(7) };
+  });
+  check(r.aero.fly < 0.5 && r.slow.fly > 2 * r.aero.fly && r.aero.fire > r.aero.fly * 3, JSON.stringify(r));
 });
 
 test("Catch nodes in the tower: worth something for traits, less for a second catch on the same path, nothing in story", async (page, check) => {
