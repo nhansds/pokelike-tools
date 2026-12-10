@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = "0.4.8";
+  const VERSION = "0.4.9";
   const OPTIONS = {
     tickMs: 500,
     stuckMs: 25000,
@@ -1593,6 +1593,9 @@
     st_power_weight: { v: 2 }, st_steel_memory: { v: 2.2 },
     // snowball: boosts that keep stacking during a fight (or, for HP Up, for the whole run) rank highest
     onhit_ramp: { v: 4 }, eot_atk: { v: 4 }, rand_boost: { v: 3.4 }, ko_boost: { v: 3 }, ko_maxhp: { v: 2.6 },
+    // HP Up: +2 max HP for the rest of the run per KO, to whoever lands it - mostly the carry. Grows with every
+    // fight left: worth a lot early in a stage (dozens of KOs to come), little near its end.
+    nko_maxhp: { v: 3, f: () => { const left = Math.max(0, 1 - (Number(state.endlessMapsCleared) || 0) % 9 / 9); return 1.2 + 2.4 * left; } },
     rand_start: { v: 3 }, // also raises the boost cap from +10 to +20
     st_sun_stone: { v: 2.4, f: () => 2.4 + 0.4 * snowballCount() }, stat_amp: { v: 2.2, f: () => 2.2 + 0.4 * snowballCount() },
     berry_juice: { v: 2, f: () => 2 + 0.4 * snowballCount() },
