@@ -384,6 +384,31 @@ test("Game engine: when it runs, its result decides the fight order over the bot
   check(r.botLead === 0 && r.gameLead === 1 && r.game && r.seed === 7, JSON.stringify(r));
 });
 
+test("Relics measured with the game engine: in-fight relics scaled against Power Bracer, run-long ones keep the hand value", async (page, check) => {
+  await tower(page, { mapIdx: 1 });
+  const r = await page.evaluate(() => {
+    const carry = mon(142, 30, 1, 0); carry._isStarter = true; state.team = [carry, mon(16, 30, 1, 0)]; state.passives = [];
+    const BONUS = { power_bracer: 0.2, test_hit: 0.1, test_bad: -0.1 };
+    let seed = 99;
+    const fake = { getRngSeed: () => seed, seedRng: s => { seed = s; }, buildTraitsConfig: () => ({}), computeTraitTiers: () => ({}),
+      runBattle: (p, e, bag, ei, x, cfg, rel) => {
+        const b = (rel || []).reduce((t, q) => t + (BONUS[q.id] || 0), 0);
+        e.forEach(m => { m.maxHp = 100; m.currentHp = Math.round(100 * (0.6 - b)); });
+        return { playerWon: false, pTeam: p, eTeam: e };
+      } };
+    Object.assign(window, fake);
+    const hit = __t.relicPickValue({ id: "test_hit", name: "Hit", desc: "Your Pokemon hit harder." });
+    const bad = __t.relicMeasured({ id: "test_bad", name: "Bad", desc: "Worse." });
+    const exp = __t.relicPickValue({ id: "exp_share", name: "Exp. Share", desc: "After each fight..." });
+    state.passives = [{ id: "test_hit", name: "Hit", desc: "x" }];
+    const owned = __t.relicMeasured({ id: "test_hit", name: "Hit", desc: "x" });
+    for (const k of Object.keys(fake)) delete window[k];
+    state.passives = [];
+    return { hit, bad, exp, owned, seed };
+  });
+  check(Math.abs(r.hit.m - 2.25) < 0.01 && r.bad < 0 && r.exp.m === null && Math.abs(r.owned - 2.25) < 0.01 && r.seed === 99, JSON.stringify(r));
+});
+
 test("Snowball: stacking boosts (Power Herb, Wise Glasses) rank with Power Bracer; Sun Stone grows with boost sources", async (page, check) => {
   await tower(page);
   const r = await page.evaluate(() => {

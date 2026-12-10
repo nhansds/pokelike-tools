@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = "0.5.27";
+  const VERSION = "0.5.28";
   const OPTIONS = {
     tickMs: 500,
     stuckMs: 25000,
@@ -940,11 +940,13 @@
     return q;
   }
   const GAME_SIM_RUNS = 12;
-  function gameSim(foes, healed, order, trainer) {
+  // opts.passives: play it with this relic list instead of ours (to measure what a relic does).
+  // Each of the 12 runs uses a fixed seed, so two calls differ only by what was changed (paired comparison).
+  function gameSim(foes, healed, order, trainer, opts = {}) {
     if (!gameSimReady() || !foes || !foes.length || !foes.every(f => f.baseStats)) return null;
     const team = (state.team || []).filter(Boolean);
     if (!team.length) return null;
-    const passives = state.passives || [];
+    const passives = opts.passives || state.passives || [];
     const key = JSON.stringify([order, healed, team.map(m => [m.speciesId, m.level, m.currentHp, m.heldItem?.id, m.moveTier]), foes.map(f => [f.speciesId, f.level, f.heldItem?.id, f.currentHp]), passives.map(p => p.id)]);
     if (gameSimCache.has(key)) return gameSimCache.get(key);
     let saved = null;
@@ -958,7 +960,7 @@
         const mine = order.map(i => { const c = cloneMon(team[i]); if (healed) c.currentHp = c.maxHp; return c; });
         const theirs = foes.map(cloneMon);
         const cfg = buildTraitsConfig(computeTraitTiers(team, 0, passives, theirs), enemyTiers, [...passives, ...(state.runBuffs || [])]);
-        seedRng((Math.random() * 4294967296) >>> 0);
+        seedRng((Math.imul(r + 1, 2654435761) ^ 0x5bd1e995) >>> 0);
         const res = runBattle(mine, theirs, (state.items || []).map(x => ({ ...x })), [], null, cfg, passives);
         if (!res || !Array.isArray(res.pTeam)) throw new Error("runBattle returned no teams");
         if (res.playerWon) wins++;
@@ -2033,6 +2035,60 @@
     console.log(`[Pokelike Bot] tower run learned: ${prog} boss(es) beaten, relics ${d.cur.relics.join(", ") || "-"}`);
     return prog;
   }
+  // ---- Relics measured with the game's battle engine ----
+  // In-fight relics are played out: the next boss fight with and without the relic (same random numbers), and
+  // the same for Power Bracer (+20% damage, hand value 4.5) as the yardstick. measured = 4.5 x gain / Bracer's
+  // gain, so a relic that helps this team against this boss twice as much as Bracer reads 9. The final value is
+  // half the hand-set value (which also knows the later fights and snowballing) and half the measurement.
+  // Relics that act outside fights (levels, XP, catches, shinies, extra relics, charms) keep the hand value.
+  const RUN_LONG_RELICS = new Set(["bug_relevel", "post_combat_lvl", "ko_maxhp", "exp_share", "shiny_rate", "legend_catch", "oval_charm",
+    "dowsing_machine", "st_eevium_z", "st_bug_tera", "st_bug_memory", "z_bug"]);
+  const isRunLongRelic = r => !r || !r.id || RUN_LONG_RELICS.has(r.id) || /\bcharm\b/i.test(String(r.desc || ""));
+  const keyOfSim = sim => (sim.wonShare != null ? sim.wonShare : sim.won ? 1 : 0) * 10 + (sim.margin || 0);
+  let relicMeasureCtx = null;
+  function relicMeasureContext() {
+    if (!isTower() || !gameSimReady()) return null;
+    const g = nextGym(), foes = g && g.team && g.team.length ? g.team : null;
+    if (!foes || !foes.every(f => f.baseStats)) return null;
+    const ck = JSON.stringify([foes.map(f => [f.speciesId, f.level]), (state.team || []).map(m => m && [m.speciesId, m.level, m.heldItem?.id]), (state.passives || []).map(p => p.id)]);
+    if (relicMeasureCtx && relicMeasureCtx.ck === ck) return relicMeasureCtx;
+    const order = bestOrder(foes, true)?.order;
+    if (!order) return null;
+    const pool = typeof PASSIVE_ITEM_POOL !== "undefined" ? PASSIVE_ITEM_POOL : [];
+    const mine = state.passives || [];
+    const run = list => { const x = gameSim(foes, true, order, g.trainer || foes.trainer, { passives: list }); return x ? keyOfSim(x) : null; };
+    const base = run(mine);
+    // Bracer's gain: added if we don't have it, or what removing ours costs.
+    const pb = pool.find(x => x.id === "power_bracer") || { id: "power_bracer" };
+    const hasPb = mine.some(x => x.id === "power_bracer");
+    const pbOther = hasPb ? run(mine.filter(x => x.id !== "power_bracer")) : run([...mine, pb]);
+    if (base == null || pbOther == null) return null;
+    const pbGain = hasPb ? base - pbOther : pbOther - base;
+    relicMeasureCtx = { ck, foes, order, base, pbGain, run, cache: new Map(), boss: g.name };
+    return relicMeasureCtx;
+  }
+  // Measured worth of relic r for this team on the next boss, in hand-value units (null if it can't be measured).
+  function relicMeasured(r) {
+    if (isRunLongRelic(r)) return null;
+    const ctx = relicMeasureContext();
+    if (!ctx || !(ctx.pbGain > 0.05)) return null; // Bracer must make a visible difference, or the scale is noise
+    if (ctx.cache.has(r.id)) return ctx.cache.get(r.id);
+    const mine = state.passives || [];
+    const owned = mine.some(x => x.id === r.id);
+    const other = owned ? ctx.run(mine.filter(x => x.id !== r.id)) : ctx.run([...mine, r]);
+    const gain = other == null ? null : owned ? ctx.base - other : other - ctx.base;
+    const v = gain == null ? null : Math.max(-5, Math.min(9, 4.5 * gain / ctx.pbGain));
+    ctx.cache.set(r.id, v);
+    return v;
+  }
+  // Relic value for picking: hand value blended with the measurement when there is one.
+  function relicPickValue(r) {
+    const hand = relicValue(r);
+    let m = null;
+    try { m = r && r.id ? relicMeasured(r) : null; } catch (_) { m = null; }
+    if (m == null || r.curse) return { v: hand, hand, m: null };
+    return { v: 0.5 * hand + 0.5 * m, hand, m };
+  }
   function relicValue(r) {
     const v = relicValueBase(r);
     if (!r || !r.id || !isTower() || v <= 0) return v;
@@ -2925,8 +2981,11 @@
       const skip = all.find(el => /choice-skip-cell/.test(el.className)) || findButtonAnywhere(/^\s*(skip|no thanks|decline)\b/i);
       const cards = all.filter(el => el !== skip && el.querySelector(".item-name")).map(el => {
         const r = relicOfCard(el);
-        return { el, r, name: r?.name || norm(el.querySelector(".item-name").innerText), v: relicValue(r) };
+        const pv = relicPickValue(r);
+        return { el, r, name: r?.name || norm(el.querySelector(".item-name").innerText), v: pv.v, hand: pv.hand, m: pv.m };
       });
+      const tag = c => `${c.name} ${c.v.toFixed(2)}${c.m != null ? ` (hand ${c.hand.toFixed(1)}, fight ${c.m.toFixed(1)})` : ""}`;
+      if (relicMeasureCtx && cards.some(c => c.m != null)) console.log(`[Pokelike Bot] relics measured with the game's engine vs ${relicMeasureCtx.boss || "the next boss"} (Power Bracer = 4.5)`);
       if (!cards.length) return skip ? null : "relic: loading";
       const owned = new Set((state.passives || []).map(p => p.id));
       const mine = cards.filter(c => c.r?.id && owned.has(c.r.id));
@@ -2935,15 +2994,15 @@
         // Replace mode: the one card that isn't ours is the new relic.
         const offer = cards.find(c => !mine.includes(c));
         const worst = mine.filter(c => !c.r?.curse).sort((a, b) => a.v - b.v)[0];
-        console.log(`[Pokelike Bot] relic slots full -> new ${offer ? offer.name + " " + offer.v.toFixed(2) : "?"} vs ` + mine.map(c => `${c.name} ${c.v.toFixed(2)}`).join(" | "));
-        const opts = (offer ? [{ n: "NEW " + offer.name, v: offer.v }] : []).concat(mine.map(c => ({ n: c.name, v: c.v })));
+        console.log(`[Pokelike Bot] relic slots full -> new ${offer ? tag(offer) : "?"} vs ` + mine.map(tag).join(" | "));
+        const opts = (offer ? [{ n: "NEW " + offer.name + (offer.m != null ? "~" : ""), v: offer.v }] : []).concat(mine.map(c => ({ n: c.name + (c.m != null ? "~" : ""), v: c.v })));
         if (offer && worst && offer.v > worst.v + 0.5) { logDecision("relic-replace", opts, `${offer.name} for ${worst.name}`); return click(worst.el, `relic: dropped ${worst.name} for ${offer.name}`); }
         if (skip) { logDecision("relic-replace", opts, "kept"); return click(skip, `relic: kept ours, skipped ${offer ? offer.name : "the new one"}`); }
         return "relic: waiting for you";
       }
       const ranked = cards.slice().sort((a, b) => b.v - a.v);
-      console.log(`[Pokelike Bot] relic -> ` + ranked.map(c => `${c.name}${c.r?.id ? " (" + c.r.id + ")" : ""} ${c.v.toFixed(2)}`).join(" | ") + ` => ${ranked[0].v > 0 || !skip ? ranked[0].name : "skip"}`);
-      const opts = ranked.map(c => ({ n: c.name, v: c.v }));
+      console.log(`[Pokelike Bot] relic -> ` + ranked.map(c => `${c.r?.id ? c.r.id + " " : ""}${tag(c)}`).join(" | ") + ` => ${ranked[0].v > 0 || !skip ? ranked[0].name : "skip"}`);
+      const opts = ranked.map(c => ({ n: c.name + (c.m != null ? "~" : ""), v: c.v }));
       const first = !(state.passives || []).length;
       if (ranked[0].v <= 0 && skip) { logDecision(first ? "relic-start" : "relic", opts, "skip"); return click(skip, "relic: none worth it, skipped"); }
       logDecision(first ? "relic-start" : "relic", opts, ranked[0].name, { carry: towerCarry()?.name });
