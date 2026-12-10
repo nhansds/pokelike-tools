@@ -249,10 +249,10 @@
     choice_band: h => (h.special ? { def: 0.89 } : { off: 1.4, def: 0.89 }), // +40% physical damage, -20% DEF (~half the hits are physical)
     choice_specs: h => (h.special ? { off: 1.3 } : {}),                      // +30% special damage
     metronome: h => ({ off: h.metronomeOff != null ? h.metronomeOff : h.dual ? 1.05 : 1.2 }), // dual types switch to their OTHER type, +20%
-    scope_lens: () => ({ off: 1.15 }),   // +30% crit chance (x1.5 crits): about +15% damage
+    scope_lens: () => ({ off: 1.3 }),    // +30% crit chance, crits deal x2 (the game's calcDamage): about +30% damage
     wide_lens: () => ({ off: 1.2 }),     // +20% on all moves
     expert_belt: h => ({ off: h.seShare != null ? 1 + Math.max(0.05, h.seShare) : 1.3 }), // +100% on super-effective hits: x2 on that share of foes
-    lagging_tail: () => ({ off: 1.3, def: 0.6 }), // +100% damage, but always moves last: every foe gets a free hit (bad in runs so far)
+    lagging_tail: () => ({ off: 1.6, def: 0.6 }), // x2 damage (calcDamage), but always moves last: every foe gets a free hit
     quick_claw: h => { const v = 1 + 0.12 * (h.slower != null ? h.slower : 0.5); return { off: v, def: v }; }, // 50% to move first: only helps vs faster foes
     choice_scarf: h => { const v = 1 + 0.25 * (h.scarfFlip != null ? h.scarfFlip : 0.5); return { off: v, def: v }; }, // +50% Speed: helps vs foes it then outspeeds
     kings_rock: h => ({ def: 1 + 0.3 * (h.slower != null ? 1 - h.slower : 0.5) }), // 30% flinch: only when we hit first

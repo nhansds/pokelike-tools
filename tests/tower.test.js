@@ -284,7 +284,7 @@ test("Item pairings: Scope Lens with Dark + crit relics, Quick Claw with the Fly
     state.passives = [];
     return { plain, s, lens0, lens1, claw0: claw0.off, claw1: claw1.off, tailOff: tail.off, tailDef: tail.def };
   });
-  check(Object.keys(r.plain).every(k => r.plain[k] === 1) && r.lens1 > r.lens0 && r.claw1 < r.claw0 && r.tailOff < 1.1 && r.tailDef === 0.6, JSON.stringify(r));
+  check(Object.keys(r.plain).every(k => r.plain[k] === 1) && r.lens1 > r.lens0 && r.claw1 < r.claw0 && r.tailOff < 1.2 && r.tailDef === 0.6, JSON.stringify(r));
 });
 
 test("Rare Candy reward: in the tower it is rated on the carry, not on a fresh low-level catch", async (page, check) => {
@@ -340,6 +340,48 @@ test("dumpBattleCode: saves battle functions with obfuscated text lookups resolv
     return { res, has: text.includes('p.speciesId*p.level') && text.includes('w="power"'), konst: text.includes("const DMG_TABLE_X = {"), ui: text.includes("renderBattleHud"), vbq: text.includes("===== vbQ") };
   });
   check(r.has && r.konst && !r.ui && r.res.decoders >= 1, JSON.stringify(r));
+});
+
+test("Game engine: fights run on copies with the run's random generator put back; boss passives as the game sets them", async (page, check) => {
+  await tower(page);
+  const r = await page.evaluate(() => {
+    let rngState = 12345;
+    const fake = {
+      getRngSeed: () => rngState, seedRng: s => { rngState = s; },
+      buildTraitsConfig: (a, b) => ({ a, b }),
+      computeTraitTiers: (team, f = 0) => { const c = {}; for (const m of team) for (const t of m.types || []) c[t] = (c[t] || 0) + 1; const o = {}; for (const k in c) if (Math.floor(c[k] / 2) + f > 0) o[k] = Math.floor(c[k] / 2) + f; return o; },
+      runBattle: (p, e, bag, ei, x, cfg) => { p[0].level = 999; p[0].currentHp = 1; e.forEach(m => { m.currentHp = 0; m.maxHp = 10; }); window.__lastCfg = cfg; return { playerWon: true, pTeam: p, eTeam: e }; },
+      TRAIT_DESCRIPTIONS: { Fire: [], Electric: [] },
+    };
+    Object.assign(window, fake);
+    const getRngSeed = fake.getRngSeed;
+    const carry = mon(142, 30, 1, 0); carry._isStarter = true; state.team = [carry, mon(16, 30, 1, 0)];
+    const foes = [{ ...foe(81, 25), baseStats: __POKEDEX__[81].baseStats, types: ["Electric"] }, { ...foe(81, 26), baseStats: __POKEDEX__[81].baseStats, types: ["Electric"] }];
+    const g = __t.gameSim(foes, false, [0, 1], { traitBonus: 1 });
+    const all = __t.bossTraitTiers(foes, { allTraits: 2 });
+    const res = { p: g && g.p, won: g && g.won, alive: g && g.alive, seed: getRngSeed(), origLevel: carry.level, cfgB: window.__lastCfg && window.__lastCfg.b, allFire: all.Fire };
+    for (const k of Object.keys(fake)) delete window[k];
+    return res;
+  });
+  check(r.p > 0.9 && r.won && r.alive[0] === 1 && r.seed === 12345 && r.origLevel === 30 && r.cfgB.Electric === 2 && r.allFire === 2, JSON.stringify(r));
+});
+
+test("Game engine: when it runs, its result decides the fight order over the bot's own simulation", async (page, check) => {
+  await tower(page);
+  const r = await page.evaluate(() => {
+    state.isEndlessMode = false;                                   // story: no carry-lead rule
+    state.team = [mon(65, 30, 1, 2), mon(7, 30, 1, 0)];            // the bot's sim prefers Alakazam in front
+    const foes = [{ ...foe(16, 28), baseStats: __POKEDEX__[16].baseStats, types: __POKEDEX__[16].types }];
+    const botLead = __t.bestOrder(foes, true).order[0];
+    let seed = 7;
+    const fake = { getRngSeed: () => seed, seedRng: s => { seed = s; }, buildTraitsConfig: () => ({}), computeTraitTiers: () => ({}),
+      runBattle: (p, e) => { const won = p[0].speciesId === 7; e.forEach(m => { m.currentHp = won ? 0 : 10; m.maxHp = 10; }); return { playerWon: won, pTeam: p, eTeam: e }; } };
+    Object.assign(window, fake);
+    const best = __t.bestOrder([{ ...foes[0], level: 29 }], true);
+    for (const k of Object.keys(fake)) delete window[k];
+    return { botLead, gameLead: best.order[0], game: !!best.sim.game, seed };
+  });
+  check(r.botLead === 0 && r.gameLead === 1 && r.game && r.seed === 7, JSON.stringify(r));
 });
 
 test("Snowball: stacking boosts (Power Herb, Wise Glasses) rank with Power Bracer; Sun Stone grows with boost sources", async (page, check) => {

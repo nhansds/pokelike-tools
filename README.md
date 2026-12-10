@@ -44,7 +44,10 @@ and starts the next run by itself after a win or a loss.
   weighs move upgrades, items, catches, HP and the chance of losing each fight, heals before the gym when it
   needs to, and makes Silver a goal of its own. It can reroll a bad first map.
 - **Fights:** simulates each known fight (gym leaders from the game's own data, trainer types, wild levels) and
-  sets the team order and held items before it.
+  sets the team order and held items before it. Where it can, it plays the fight out with the game's own battle
+  engine on copies of both teams (passives, relics, items and crits included), putting the run's random generator
+  back afterwards so the run's luck is unchanged; otherwise it uses its own simpler simulation. In the copied log,
+  `game96` is the game engine's win chance and `sim96` the bot's own.
 - **Catches, items, Move Tutors, Wonder Trades:** picks what helps most against the gyms still ahead,
   favouring Pokémon that can carry. With a full team it only replaces a member for a clearly better one.
 - **Screens:** handles Eevee's evolution choice, evolution animations, legendaries, badge and Play Again screens.

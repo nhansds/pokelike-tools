@@ -38,7 +38,7 @@ function shortReport(d,since){
     const tc=f.towerCheck;
     const ctx=(f.tower&&(f.boss||f.result!=="win")?` | carry ${f.tower.carry}, traits ${f.tower.traits||"-"}, relics ${(f.tower.relics||[]).join(", ")||"-"}`:"")
       +(tc?` | tower said ${tc.expected} (of ${tc.bosses}, map ${tc.mapIndex}, currentMap ${tc.currentMap}, node ${tc.nodeMapIndex}, stage ${tc.endlessStage}, cleared ${tc.mapsCleared}, active ${tc.active}, args ${tc.args})`:"");
-    out.push(`${hhmm(f.t)} ${where} ${f.node}${f.label?":"+f.label:""} ${f.result.toUpperCase()} pred${pc(f.pWin)}${f.simP!=null?" sim"+pc(f.simP):""} | foe: ${(f.enemy||[]).map(mon).join(", ")} | us: ${(f.mine||[]).map(mon).join(", ")}${f.mineAfter?" | after: "+f.mineAfter.join(", "):""}${f.order?" | "+f.order:""}${ctx}`);
+    out.push(`${hhmm(f.t)} ${where} ${f.node}${f.label?":"+f.label:""} ${f.result.toUpperCase()} pred${pc(f.pWin)}${f.simP!=null?(f.simSrc==="game"?" game":" sim")+pc(f.simP):""} | foe: ${(f.enemy||[]).map(mon).join(", ")} | us: ${(f.mine||[]).map(mon).join(", ")}${f.mineAfter?" | after: "+f.mineAfter.join(", "):""}${f.order?" | "+f.order:""}${ctx}`);
   }
   out.push(`(+${easy} easy wins not shown)`);
   // Tower decisions: relic picks, catches (rerolls are only counted), and how each tower run ended.

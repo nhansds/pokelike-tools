@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = "0.5.26";
+  const VERSION = "0.5.27";
   const OPTIONS = {
     tickMs: 500,
     stuckMs: 25000,
@@ -608,8 +608,8 @@
   // Plays the fight out: our living Pokemon (best lead first, then team order) against the gym's team one by one,
   // with real stats, levels, types, current HP and each side's move (the game's own move picker for theirs).
   // Simplified damage formula with held items (simItem), no crits/status. Returns a win chance from how much HP each side has left.
-  const statAt = (base, lv) => Math.floor((2 * (base || 50) * lv) / 100) + 5;
-  const hpAt = (base, lv) => Math.floor((2 * (base || 50) * lv) / 100) + lv + 10;
+  const statAt = (base, lv) => Math.floor(((base || 50) * lv) / 50) + 5;          // same as the game's getEffectiveStat
+  const hpAt = (base, lv) => Math.floor(((base || 50) * lv) / 50) + lv + 10;       // same as the game's calcHp
   function simMove(m) {
     try { const mv = getMoveForPokemon(m); if (mv && Number(mv.power) > 0) return mv; } catch (_) {}
     return { type: (m.types || ["Normal"])[0], power: 50, isSpecial: false };
@@ -665,26 +665,52 @@
     let carryLead = carry ? team.indexOf(carry) : -1;
     if (carryLead >= 0 && !alive.includes(carryLead)) carryLead = -1;
     if (foes.every(f => f.baseStats) && alive.length) {
-      let best = null, bestCarry = null, safeCarry = null;
+      const keyOf = sim => (sim.wonShare != null ? sim.wonShare : sim.won ? 1 : 0) * 10 + sim.margin;
+      const all = [];
       const perms = permutations(alive);
       const limit = Math.max(2, Math.floor(6000 / perms.length)); // keep it to a few thousand simulated fights
       for (const p of perms) {
-        const sim = simulateGym(foes, healed, p.concat(down), limit);
-        if (!sim) continue;
-        const key = (sim.wonShare != null ? sim.wonShare : sim.won ? 1 : 0) * 10 + sim.margin;
-        if (!best || key > best.key + 1e-9) best = { key, order: p.concat(down), sim };
-        if (carryLead >= 0 && p[0] === carryLead && (!bestCarry || key > bestCarry.key + 1e-9)) bestCarry = { key, order: p.concat(down), sim };
-        if (keepCarryAlive && carryLead >= 0 && (sim.alive?.[carryLead] ?? 0) >= 0.5 && (!safeCarry || key > safeCarry.key + 1e-9)) safeCarry = { key, order: p.concat(down), sim };
+        const sim = simulateGym(foes, healed, p.concat(down), limit, true);
+        if (sim) all.push({ key: keyOf(sim), order: p.concat(down), lead: p[0], sim });
       }
-      // Tower: the carry leads. The simulation leaves out relics, passives and most item effects, all built
-      // around the carry, so it underrates it; only a clear predicted loss with the carry in front, while
-      // another lead clearly wins, moves it back.
-      if (bestCarry && best) {
-        const w = x => (x.sim.wonShare != null ? x.sim.wonShare : x.sim.won ? 1 : 0);
-        if (!(w(bestCarry) < 0.4 && w(best) - w(bestCarry) > 0.4)) best = bestCarry;
-        // Trainers and wild fights (not bosses): a fainted carry misses the levels, so if it would go down while
-        // leading and another order wins just as often with it still standing, use that one.
-        if (safeCarry && best === bestCarry && (bestCarry.sim.alive?.[carryLead] ?? 1) < 0.5 && w(safeCarry) >= w(bestCarry) - 0.02) best = safeCarry;
+      // Pick from scored orders: the best, unless the tower carry should lead (or stay safe).
+      const choose = list => {
+        let best = null, bestCarry = null, safeCarry = null;
+        for (const c of list) {
+          if (!best || c.key > best.key + 1e-9) best = c;
+          if (carryLead >= 0 && c.lead === carryLead && (!bestCarry || c.key > bestCarry.key + 1e-9)) bestCarry = c;
+          if (keepCarryAlive && carryLead >= 0 && (c.sim.alive?.[carryLead] ?? 0) >= 0.5 && (!safeCarry || c.key > safeCarry.key + 1e-9)) safeCarry = c;
+        }
+        // Tower: the carry leads. The bot's own simulation leaves out most relics, passives and item effects, all
+        // built around the carry, so it underrates it; only a clear predicted loss with the carry in front, while
+        // another lead clearly wins, moves it back.
+        if (bestCarry && best) {
+          const w = x => (x.sim.wonShare != null ? x.sim.wonShare : x.sim.won ? 1 : 0);
+          if (!(w(bestCarry) < 0.4 && w(best) - w(bestCarry) > 0.4)) best = bestCarry;
+          // Trainers and wild fights (not bosses): a fainted carry misses the levels, so if it would go down while
+          // leading and another order wins just as often with it still standing, use that one.
+          if (safeCarry && best === bestCarry && (bestCarry.sim.alive?.[carryLead] ?? 1) < 0.5 && w(safeCarry) >= w(bestCarry) - 0.02) best = safeCarry;
+        }
+        return best;
+      };
+      let best = choose(all);
+      // The game's own engine on the most promising orders (it is exact but slower): the top 3, the best two with
+      // the carry in front, and the safest one for the carry.
+      if (best && gameSimReady()) {
+        const byKey = all.slice().sort((a, z) => z.key - a.key);
+        const pickSet = new Map();
+        const add = c => { if (c) pickSet.set(c.order.join(","), c); };
+        byKey.slice(0, 3).forEach(add);
+        byKey.filter(c => c.lead === carryLead).slice(0, 2).forEach(add);
+        add(byKey.find(c => carryLead >= 0 && (c.sim.alive?.[carryLead] ?? 0) >= 0.5));
+        add(best);
+        const rescored = [];
+        for (const c of pickSet.values()) {
+          const g = gameSim(foes, healed, c.order);
+          if (!g) { rescored.length = 0; break; }
+          rescored.push({ ...c, sim: { ...g, botP: c.sim.p }, key: keyOf(g) });
+        }
+        if (rescored.length) best = choose(rescored);
       }
       if (best) return { order: best.order, sim: best.sim, simulated: true };
     }
@@ -865,9 +891,12 @@
     const step = all.length / max;
     return Array.from({ length: max }, (_, i) => all[Math.floor(i * step)]);
   }
-  function simulateGym(foes, healed, order, limit) {
+  // botOnly: the bot's own simulation only (bestOrder scores every order with it, then checks the best few with
+  // the game's engine). Otherwise a given order is played by the game's engine when it can be.
+  function simulateGym(foes, healed, order, limit, botOnly) {
     if (!foes || !foes.length) return null;
     if (!order) { const best = bestOrder(foes, healed); return best ? best.sim : null; }
+    if (!botOnly) { const g = gameSim(foes, healed, order); if (g) return g; }
     const teams = foeTeams(foes, limit);
     // alive[i]: share of simulated fights member i comes out of standing (fainted members miss the levels).
     if (teams.length === 1) { const one = simOnce(teams[0], healed, order); if (one) one.alive = (one.hpLeft || []).map(h => (h > 0 ? 1 : 0)); return one; }
@@ -877,6 +906,82 @@
     const worst = sims.reduce((a, x) => (x.margin < a.margin ? x : a), sims[0]);
     const alive = (sims[0].hpLeft || []).map((_, i) => avg(x => ((x.hpLeft || [])[i] > 0 ? 1 : 0)));
     return { p: avg(x => x.p), won: avg(x => (x.won ? 1 : 0)) >= 0.5, wonShare: avg(x => (x.won ? 1 : 0)), margin: avg(x => x.margin), ours: worst.ours, theirs: worst.theirs, teams: sims.length, alive };
+  }
+  // ---- The game's own battle engine ----
+  // runBattle(ourTeam, theirTeam, bag, theirItems, null, traitsConfig, relics) plays a whole fight and returns
+  // { playerWon, pTeam, eTeam, ... } without touching the screen or the save. It uses the run's seeded random
+  // numbers, so (like the game's own _slpFight) the generator state is saved with getRngSeed() and put back with
+  // seedRng() afterwards: simulating never changes the run's luck. Teams are deep copies (the engine writes
+  // run-long stat changes through _runOrigin, which then points at the copy). Off during a battle screen, and
+  // for the rest of the session after any error; the bot's own simulation is the fallback.
+  let gameSimOff = false;
+  const gameSimCache = new Map();
+  function gameSimReady() {
+    return !gameSimOff && typeof runBattle === "function" && typeof buildTraitsConfig === "function" && typeof computeTraitTiers === "function"
+      && typeof getRngSeed === "function" && typeof seedRng === "function" && screenId() !== "battle-screen";
+  }
+  function cloneMon(m) {
+    const src = { ...m }; delete src._runOrigin;
+    try { return structuredClone(src); } catch (_) {}
+    try { return JSON.parse(JSON.stringify(src)); } catch (_) { return { ...src, stages: undefined }; }
+  }
+  // A boss team's passives, as the game sets them (runEndlessTrainerFight): all traits at one level, a fixed set,
+  // a copy of ours, or from its types plus a trainer bonus; then overrides and a cap.
+  function bossTraitTiers(foes, tr) {
+    const t = tr || {};
+    let q;
+    if (t.allTraits != null && typeof TRAIT_DESCRIPTIONS !== "undefined") q = Object.fromEntries(Object.keys(TRAIT_DESCRIPTIONS).map(k => [k, t.allTraits]));
+    else if (t.specificTraits) q = { ...t.specificTraits };
+    else if (t.copyPlayerTraits && typeof computeMirroredTraits === "function") q = computeMirroredTraits(computeTraitTiers(state.team || [], 0, state.passives || [], foes), computeTraitTiers(foes, 0), t.copyPlayerTraitsBonus ?? 1);
+    else q = computeTraitTiers(foes, t.traitBonus ?? 0);
+    q = q || {};
+    if (t.traitOverrides) { q = { ...q, ...t.traitOverrides }; for (const [k, v] of Object.entries(t.traitOverrides)) if (!v) delete q[k]; }
+    if (t.maxTraitTier) for (const k of Object.keys(q)) if (q[k] > t.maxTraitTier) q[k] = t.maxTraitTier;
+    return q;
+  }
+  const GAME_SIM_RUNS = 12;
+  function gameSim(foes, healed, order, trainer) {
+    if (!gameSimReady() || !foes || !foes.length || !foes.every(f => f.baseStats)) return null;
+    const team = (state.team || []).filter(Boolean);
+    if (!team.length) return null;
+    const passives = state.passives || [];
+    const key = JSON.stringify([order, healed, team.map(m => [m.speciesId, m.level, m.currentHp, m.heldItem?.id, m.moveTier]), foes.map(f => [f.speciesId, f.level, f.heldItem?.id, f.currentHp]), passives.map(p => p.id)]);
+    if (gameSimCache.has(key)) return gameSimCache.get(key);
+    let saved = null;
+    try { saved = getRngSeed(); } catch (_) {}
+    if (saved == null) return null; // without a way to put the generator back, don't touch it
+    let wins = 0, margin = 0, last = null;
+    const aliveN = team.map(() => 0);
+    try {
+      const enemyTiers = bossTraitTiers(foes, trainer || foes.trainer);
+      for (let r = 0; r < GAME_SIM_RUNS; r++) {
+        const mine = order.map(i => { const c = cloneMon(team[i]); if (healed) c.currentHp = c.maxHp; return c; });
+        const theirs = foes.map(cloneMon);
+        const cfg = buildTraitsConfig(computeTraitTiers(team, 0, passives, theirs), enemyTiers, [...passives, ...(state.runBuffs || [])]);
+        seedRng((Math.random() * 4294967296) >>> 0);
+        const res = runBattle(mine, theirs, (state.items || []).map(x => ({ ...x })), [], null, cfg, passives);
+        if (!res || !Array.isArray(res.pTeam)) throw new Error("runBattle returned no teams");
+        if (res.playerWon) wins++;
+        res.pTeam.forEach((m, k) => { if (m && m.currentHp > 0 && order[k] != null) aliveN[order[k]]++; });
+        const share = arr => arr.reduce((t, m) => t + Math.max(0, m.currentHp || 0) / Math.max(1, m.maxHp || 1), 0) / Math.max(1, arr.length);
+        margin += share(res.pTeam) - share(res.eTeam || []);
+        last = res;
+      }
+    } catch (e) {
+      gameSimOff = true;
+      console.warn("[Pokelike Bot] the game's battle engine could not be used, back to the bot's own simulation:", e);
+      return null;
+    } finally {
+      try { seedRng(saved); } catch (_) {}
+    }
+    const n = GAME_SIM_RUNS, wonShare = wins / n;
+    // Smoothed so 12/12 wins reads as about 96%, not certain.
+    const out = { p: (wins + 0.5) / (n + 1), won: wonShare >= 0.5, wonShare, margin: margin / n, alive: aliveN.map(a => a / n), game: true,
+      ours: (last?.pTeam || []).map(m => `${m.name} ${Math.max(0, Math.round(100 * (m.currentHp || 0) / Math.max(1, m.maxHp || 1)))}%`),
+      theirs: (last?.eTeam || []).map(m => `${m.name} ${Math.max(0, Math.round(100 * (m.currentHp || 0) / Math.max(1, m.maxHp || 1)))}%`) };
+    if (gameSimCache.size > 300) gameSimCache.clear();
+    gameSimCache.set(key, out);
+    return out;
   }
   // Learned handicap: extra levels for foes the simulation keeps underrating. Per boss team (keyed by its
   // last Pokemon, e.g. Morty's "Gengar@45") and a small one for every fight. Raised by losses the
@@ -906,13 +1011,13 @@
   //   spd   our speed             foeOff / foeSpd: applied to the other side (Fairy: their ATK down; Ground: Speed)
   function traitMods(t) {
     const L = k => Math.min(12, t && t[k] || 0);
-    const stage = n => (2 + Math.min(6, n)) / 2;
+    const stage = n => 1 + 0.3 * Math.min(10, n); // the game's stageMultiplier: +30% a stage (-n: 1 / (1 + 0.3n))
     const elec = L("Electric") <= 4 ? 0.2 * L("Electric") : 1 + 0.2 * (L("Electric") - 4);
     const crit = Math.min(1, 0.0625 + 0.25 * L("Dark"));
     const off = (1 + elec) * stage(L("Fire")) * (1 + 0.5 * (crit - 0.0625)) * (1 + 0.15 * L("Dragon")) * (1 + 0.1 * L("Poison"))
       * Math.min(1.5, 1 + 0.15 * L("Ghost")) * (1 + 0.1 * L("Psychic")) * (1 + 0.08 * L("Ice")) * (1 + 0.05 * L("Water"));
     const def = 1 / Math.max(0.1, 1 - 0.15 * L("Steel")) * (1 + 0.1 * L("Grass")) * (1 + 0.15 * L("Water")) * (1 + 0.1 * L("Rock")) * (1 + 0.06 * L("Ice"));
-    return { off, def, hp: 1 + 0.25 * L("Normal"), spd: stage(L("Flying")), foeOff: 2 / (2 + Math.min(6, L("Fairy"))), foeSpd: 2 / (2 + Math.min(6, L("Ground"))) };
+    return { off, def, hp: 1 + 0.25 * L("Normal"), spd: stage(L("Flying")), foeOff: 1 / stage(L("Fairy")), foeSpd: 1 / stage(L("Ground")) };
   }
   const NO_TRAITS = { off: 1, def: 1, hp: 1, spd: 1, foeOff: 1, foeSpd: 1 };
   function foeTraitTiers(foes) {
@@ -1425,13 +1530,25 @@
   function towerBosses() {
     try {
       if (!isTower() || typeof endlessState === "undefined" || !endlessState || !endlessState.currentRegion) return [];
-      return (endlessState.currentRegion.trainers || []).map(tr => ({
-        name: tr.archetype?.name || "boss", type: tr.archetype?.type || commonType(tr.speciesIds), moveTier: tr.moveTier || 1, tower: true,
-        team: (tr.speciesIds || []).map((id, i) => {
-          const d = dexById(id);
-          return { speciesId: id, name: d?.name, types: d?.types || [], baseStats: d?.baseStats || null, level: Math.max(1, (tr.level || 1) + ((tr.levelOffsets || [])[i] || 0)), moveTier: tr.moveTier || 1 };
-        })
-      }));
+      // As the game builds a boss team (runEndlessTrainerFight): level + levelOffsets[i] (default i, so each
+      // member is one level above the last), the species evolved for that level unless fixedForms, held items,
+      // slot type overrides, move tier at most 2. The trainer record goes along for its passive settings.
+      return (endlessState.currentRegion.trainers || []).map(tr => {
+        const ids = tr.fetchIds || tr.speciesIds || [];
+        const team = ids.map((id, i) => {
+          const off = tr.levelOffsets && tr.levelOffsets[i] != null ? tr.levelOffsets[i] : i;
+          const level = Math.max(1, (tr.level || 1) + off);
+          let sid = id;
+          try { if (typeof id === "number" && !tr.fixedForms && typeof resolveEvoForLevel === "function") { const f = resolveEvoForLevel(id, level); if (typeof f === "number") sid = f; } } catch (_) {}
+          const d = dexById(sid) || dexById(id);
+          let heldItem = null;
+          try { const hid = tr.heldItems && tr.heldItems[i]; const it = hid && typeof ITEM_POOL !== "undefined" ? ITEM_POOL.find(x => x.id === hid) : null; if (it) heldItem = { ...it }; } catch (_) {}
+          const types = Array.isArray(tr.slotTypes?.[i]) && tr.slotTypes[i].length ? [...tr.slotTypes[i]] : d?.types || [];
+          return { speciesId: d?.id ?? sid, name: d?.name, types, baseStats: d?.baseStats || null, level, moveTier: Math.min(2, tr.moveTier || 1), heldItem };
+        });
+        team.trainer = tr;
+        return { name: tr.archetype?.name || "boss", type: tr.archetype?.type || commonType(tr.speciesIds), moveTier: Math.min(2, tr.moveTier || 1), tower: true, team, trainer: tr };
+      });
     } catch (_) { return []; }
   }
   const towerMapIndex = () => { try { return Math.max(0, endlessState.mapIndexInRegion || 0); } catch (_) { return 0; } };
@@ -2337,7 +2454,13 @@
         try { entry.x = b ? b.features({ mine: teamRows(), enemy: (enemyTeam || []).map(rowOf), boss: !!rest[0] }, typeMult) : null; } catch (_) { entry.x = null; }
         if (b && entry.x) { entry.pWin = b.predictWin(entry.x); b.recordFoes(state.currentNode?.type || "battle", (enemyTeam || []).length); }
         const foeRows = (enemyTeam || []).map(m => ({ name: m.name, level: m.level, types: m.types || [], baseStats: m.baseStats, speciesId: m.speciesId, moveTier: m.moveTier, heldItem: m.heldItem, move: (() => { try { return getMoveForPokemon(m); } catch (_) { return null; } })() }));
-        try { const sim = simulateGym(foeRows.filter(f => f.baseStats), false); entry.simP = sim ? Math.round(sim.p * 1000) / 1000 : null; } catch (_) {}
+        try {
+          const sim = simulateGym(foeRows.filter(f => f.baseStats), false);
+          entry.simP = sim ? Math.round(sim.p * 1000) / 1000 : null;
+          // The learned handicap corrects the bot's own simulation, so it learns from that one's call.
+          entry.botSimP = sim ? Math.round((sim.botP != null ? sim.botP : sim.p) * 1000) / 1000 : null;
+          entry.simSrc = sim && sim.game ? "game" : "bot";
+        } catch (_) {}
         window.__pokelikeBotFights.push(entry);
         if (entry.boss) rememberJohtoElite(entry.label, enemyTeam);
         saveFights();
@@ -2347,7 +2470,7 @@
           try {
             entry.result = result; entry.mineAfter = (state.team || []).map(m => `${m.name} ${m.currentHp}/${m.maxHp}`); saveFights();
             if (entry.x && window.__pokelikeBrain) window.__pokelikeBrain.learnFight(entry.x, result === "win");
-            try { learnHandicap(foeRows, entry.boss, entry.simP, result === "win"); } catch (_) {}
+            try { learnHandicap(foeRows, entry.boss, entry.botSimP != null ? entry.botSimP : entry.simP, result === "win"); } catch (_) {}
             console.log(`[Pokelike Bot] fight result: ${result}${entry.pWin != null ? ` (predicted win ${(entry.pWin * 100).toFixed(0)}%)` : ""}`);
           } catch (_) {}
           return cb.apply(this, a);
