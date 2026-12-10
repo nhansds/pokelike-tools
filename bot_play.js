@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = "0.5.6";
+  const VERSION = "0.5.8";
   const OPTIONS = {
     tickMs: 500,
     stuckMs: 25000,
@@ -442,6 +442,7 @@
       // Weighted by level squared: the strong Pokemon carry the fights, so their HP is what matters.
       hpMean: team.length ? team.reduce((s, m) => s + (m.level || 1) ** 2 * (m.maxHp ? Math.max(0, m.currentHp) / m.maxHp : 1), 0) / team.reduce((s, m) => s + (m.level || 1) ** 2, 0) : 1,
       canTm: tmWouldHelp(),
+      carryTm: isTower() && (() => { const c = towerCarry(); return !!c && c.currentHp > 0 && tierOf(c) < 2; })(),
       teamSize: team.length,
       teamRoom: (state.maxTeamSize || 6) - team.length,
       // Use the more careful of the learned model and the fight simulation.
@@ -1051,7 +1052,9 @@
       // a bonus for each path that gets through him, scaled by the chance of getting through, so the bot
       // steers toward Silver and gets ready for him (heal, level) rather than walking in when he would win.
       if (n.type === "silver") a.bias += SILVER_GOAL * P.death * a.surv;
-      if (ctx.canTm) a.tiers += (e.dTier || 0) * 2 / (alive + 1);
+      // In the tower a Move Tutor goes to the carry (tutorWeights), and the carry's move is what wins: while the
+      // carry can still be upgraded, a tutor is worth most of a full tier, not one member's share.
+      if (ctx.canTm) a.tiers += (e.dTier || 0) * (ctx.carryTm ? 1.5 : 2 / (alive + 1));
       // A held item is worth about half a move tier for its holder (more if someone holds nothing yet).
       if (n.type === "item") a.tiers += (freeHolders > a.items ? 0.5 : 0.15) * 2 / (alive + 1), a.items++;
       if (ctx.teamRoom > 0 && a.members < ctx.teamRoom) a.members += e.dTeam || 0;
@@ -1613,7 +1616,7 @@
   //   f: worked out from the team (Relic Statue, Prism Scale, ...).
   const RELIC_TABLE = {
     // raw damage / attack for everyone
-    power_bracer: { v: 4.5 }, execute_dmg: { v: 3.6 }, st_energy_root: { v: 2.8 }, half_twice: { v: 2.6 }, booster_energy: { v: 2.6 },
+    power_bracer: { v: 4.5 }, execute_dmg: { v: 3.6 }, st_energy_root: { v: 2.8 }, half_twice: { v: 2.6, f: () => 1.4 + 0.7 * Math.min(4, onHitSources()) }, booster_energy: { v: 2.6 },
     st_power_weight: { v: 2 }, st_steel_memory: { v: 2.2 },
     // snowball: boosts that keep stacking during a fight (or, for HP Up, for the whole run) rank highest
     onhit_ramp: { v: 4 }, eot_atk: { v: 4 }, rand_boost: { v: 3.4 }, ko_boost: { v: 3 }, ko_maxhp: { v: 2.6 },
@@ -1629,7 +1632,7 @@
     ghost_curse: { v: 1.2, trait: "Ghost" }, ghost_dodge: { v: 1.4, trait: "Ghost" }, ghost_heal: { v: 2.4, t: "Ghost" }, ghost_revenge: { v: 1.2, t: "Ghost" },
     ground_counter: { v: 1.4 }, ground_eot_slow: { v: 2 }, ground_ko_boost: { v: 1.6, t: "Ground" }, ground_memory: { v: 2 }, ground_slow_def: { v: 1.6 },
     ice_freeze_boost: { v: 1.8, trait: "Ice" }, ice_freeze_chance: { v: 1.8, trait: "Ice" }, ice_memory: { v: 1.2, trait: "Ice" },
-    ice_onhit_double: { v: 2.8 }, // every on-hit effect twice: strong with on-hit relics and traits
+    ice_onhit_double: { v: 2.8, f: () => 1.4 + 0.8 * Math.min(4, onHitSources()) }, // every on-hit effect twice: strong with on-hit relics and traits
     ice_quick_shatter: { v: 2, trait: "Ice" }, ice_shatter_amp: { v: 1.4, trait: "Ice" }, ice_wave: { v: 1.6, trait: "Ice" },
     legend_def: { v: 1, f: () => 0.3 + 1 * teamLegends() }, legend_dmg: { v: 2, f: () => 0.4 + 2 * teamLegends() },
     legend_traits: { v: 1, f: () => 0.3 + 1 * teamLegends() },
@@ -1672,7 +1675,7 @@
     lead_speed: { v: 2.4 }, speed_start: { v: 2.2 }, speed_diff: { v: 2.6, fast: true }, sof_double: { v: 1.8, f: () => startTraitTiers() >= 1 ? 2.4 : 0.8 },
     flying_speed: { v: 3.2, t: "Flying", fast: true }, flying_stage_dmg: { v: 2.6, f: () => speedSources() ? 3.4 : 1.2 },
     st_flying_gem: { v: 2.4, t: "Flying", f: () => speedSources() ? 3.4 : 1.4 }, // no cap: grows with every Speed boost
-    st_flying_memory: { v: 3, t: "Flying", fast: true },
+    st_flying_memory: { v: 3.4, t: "Flying", fast: true },
     flying_dodge: { v: 2.6, t: "Flying", fast: true }, z_flying: { v: 2.2, t: "Flying", f: () => speedSources() ? 2.6 : 1 },
     st_charti_berry: { v: 1.4, t: "Flying" }, blunder_policy: { v: 1 },
     // survival
@@ -1688,8 +1691,8 @@
     fight_dmg: { v: 3.8, t: "Fighting" }, fight_second: { v: 2.2, t: "Fighting" }, fight_def: { v: 2, t: "Fighting" },
     normal_recoil: { v: 3.4, t: "Normal" }, normal_growhp: { v: 2.6, t: "Normal" }, normal_rest: { v: 2.2, t: "Normal" }, z_normal: { v: 2.4, t: "Normal" },
     steel_hurt_dmg: { v: 3, t: "Steel" }, dark_splash: { v: 2.8, t: "Dark" }, st_dark_gem: { v: 3, t: "Dark" }, st_dark_tera: { v: 2.4, t: "Dark" }, z_dark: { v: 2.4, t: "Dark" },
-    dragon_first_double: { v: 2.4, t: "Dragon" }, dragon_first_crit: { v: 1.6, t: "Dragon" }, st_dragon_tera: { v: 2.4, t: "Dragon" }, st_dragon_skull: { v: 2, t: "Dragon" },
-    ground_outspeed_dmg: { v: 3.2, t: "Ground", fast: true }, grass_leech: { v: 2.8, t: "Grass" }, elec_chaos: { v: 3, t: "Electric" },
+    dragon_first_double: { v: 3.2, t: "Dragon" }, dragon_first_crit: { v: 1.6, t: "Dragon" }, st_dragon_tera: { v: 2.4, t: "Dragon" }, st_dragon_skull: { v: 2, t: "Dragon" },
+    ground_outspeed_dmg: { v: 3.2, t: "Ground", fast: true }, grass_leech: { v: 2.8, t: "Grass" }, elec_chaos: { v: 4.5, t: "Electric" },
     // other
     dmg_cap: { v: 1.8, f: () => 0.6 * Object.keys(teamTypeCounts(state.team)).length }, no_item_buff: { v: 1, f: () => 0.5 * (state.team || []).filter(m => m && !m.heldItem).length },
     dowsing_machine: { v: 3.5 }, rotom_catalog: { v: 2.5 }, oval_charm: { v: 0.8 }, shiny_rate: { v: 0.2 }, legend_catch: { v: 1.2 },
@@ -1728,6 +1731,17 @@
   const startTraitTiers = () => { const t = teamTraitTiers(); return ["Fire", "Flying", "Ground", "Normal", "Fairy"].reduce((a, k) => a + (t[k] || 0), 0); };
   // Does the team get Speed boosts (Flying trait, Salac Berry, Quick Powder)? Swift Wing and Flying Gem need them.
   const speedSources = () => (teamTraitTiers().Flying || 0) >= 1 || (state.passives || []).some(p => p.id === "speed_start" || p.id === "lead_speed");
+  // Effects that run on every hit: Macho Brace (two half hits) and Casteliacone (on-hit effects run twice) are only
+  // as good as these. Big Root, Shell Bell-like relics, crit relics, and the Grass/Electric/Ice/Dark/Poison traits.
+  const ON_HIT_RELICS = new Set(["lifesteal", "crit_lifesteal", "crit_boost", "onhit_ramp", "elec_paralyze_hit", "elec_chaos", "rand_boost", "nerf_punish", "ground_counter"]);
+  function onHitSources() {
+    const t = teamTraitTiers();
+    let n = ["Grass", "Electric", "Ice", "Dark", "Poison"].filter(k => (t[k] || 0) >= 1).length;
+    for (const p of state.passives || []) if (ON_HIT_RELICS.has(p.id)) n++;
+    const h = towerCarry()?.heldItem?.id;
+    if (h === "shell_bell" || h === "scope_lens" || h === "kings_rock") n++;
+    return n;
+  }
   // ---- Tower learning (like the story brain, it learns by itself): after each tower run, every relic held and
   // every trait reached is credited with how far the run got (bosses beaten). Relics/traits from runs that went
   // further than average get a bonus, ones from short runs a penalty (at most +-50%, shrunk while data is thin).
@@ -3066,6 +3080,7 @@
       towerLearned() { const d = towerLearn(); return { runs: d.runs, avgBosses: d.runs ? +(d.prog / d.runs).toFixed(2) : 0, relics: Object.fromEntries(Object.keys(d.relics).map(k => [k, +towerLearned("relics", k).toFixed(2)])), traits: Object.fromEntries(Object.keys(d.traits).map(k => [k, +towerLearned("traits", k).toFixed(2)])) }; },
       resetTowerLearn() { localStorage.removeItem(TOWER_LEARN_KEY); },
       // The current tower run at a glance (for the copied log): where, carry, team, traits, relics with scores.
+      version: VERSION,
       towerSnapshot() {
         if (typeof state !== "object" || !state || !isTower()) return null;
         const t = towerTag();

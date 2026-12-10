@@ -16,7 +16,7 @@ function mon(m){const it=m.item||(m.heldItem&&(m.heldItem.name||m.heldItem.id));
 // Short text: only what happened since the last copy. Easy, expected wins are just counted.
 function shortReport(d,since){
   const fights=(d.fights||[]).filter(f=>!since||f.t>since),routes=(d.routes||[]).filter(r=>!since||r.t>since),decs=(d.decisions||[]).filter(x=>!since||x.t>since);
-  const out=[`pokelike bot log since ${since||"start"} — ${fights.length} fights, ${routes.length} route picks, ${decs.length} decisions`];
+  const out=[`pokelike bot ${d.botVersion?"v"+d.botVersion+" ":""}log since ${since||"start"} — ${fights.length} fights, ${routes.length} route picks, ${decs.length} decisions`];
   let easy=0;
   for(const f of fights){
     const boring=!f.boss&&f.result==="win"&&(f.pWin==null||f.pWin>0.9);

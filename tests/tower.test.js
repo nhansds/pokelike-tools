@@ -300,6 +300,17 @@ test("Traits by carry fit: Flying (Speed) is worth little to fast Aerodactyl, mu
   check(r.aero.fly < 0.5 && r.slow.fly > 2 * r.aero.fly && r.aero.fire > r.aero.fly * 3, JSON.stringify(r));
 });
 
+test("Tower route: a Move Tutor beats a wild battle while the carry's move can still be upgraded", async (page, check) => {
+  await tower(page);
+  const r = await page.evaluate(() => {
+    const team = () => { const c = mon(142, 20, 1, 0); c._isStarter = true; state.team = [c, mon(16, 20, 1, 1), mon(81, 20, 1, 1), mon(99, 20, 1, 1), mon(7, 20, 1, 1)]; };
+    team(); buildMap([["move_tutor", "item", "pokecenter"], ["battle", "item", "pokecenter"]]);
+    const weak = pick().path;
+    return { weak };
+  });
+  check(r.weak === 0, JSON.stringify(r));
+});
+
 test("Catch nodes in the tower: worth something for traits, less for a second catch on the same path, nothing in story", async (page, check) => {
   await tower(page);
   const r = await page.evaluate(() => {

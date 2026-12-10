@@ -38,6 +38,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         routes: JSON.parse(localStorage.getItem("pokelikeBotRoutes") || "[]"),
         decisions: JSON.parse(localStorage.getItem("pokelikeBotDecisions") || "[]"),
         towerLearn: JSON.parse(localStorage.getItem("pokelikeBotTowerLearn") || "null"),
+        botVersion: (() => { try { return window.__pokelikeBot && window.__pokelikeBot.version || null; } catch (_) { return null; } })(),
         towerNow: (() => { try { return window.__pokelikeBot && window.__pokelikeBot.towerSnapshot ? window.__pokelikeBot.towerSnapshot() : null; } catch (_) { return null; } })(),
         brain: window.__pokelikeBrain ? window.__pokelikeBrain.summary() : JSON.parse(localStorage.getItem("pokelikeBotBrain") || "null")
       }) });
