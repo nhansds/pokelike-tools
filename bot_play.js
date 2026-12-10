@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = "0.5.22";
+  const VERSION = "0.5.23";
   const OPTIONS = {
     tickMs: 500,
     stuckMs: 25000,
@@ -607,7 +607,7 @@
   // ---- Gym fight simulation ----
   // Plays the fight out: our living Pokemon (best lead first, then team order) against the gym's team one by one,
   // with real stats, levels, types, current HP and each side's move (the game's own move picker for theirs).
-  // Simplified damage formula, no crits/status/items. Returns a win chance from how much HP each side has left.
+  // Simplified damage formula with held items (simItem), no crits/status. Returns a win chance from how much HP each side has left.
   const statAt = (base, lv) => Math.floor((2 * (base || 50) * lv) / 100) + 5;
   const hpAt = (base, lv) => Math.floor((2 * (base || 50) * lv) / 100) + lv + 10;
   function simMove(m) {
@@ -617,18 +617,29 @@
   function foeMove(f) {
     try {
       if (typeof getBestMove === "function" && f.baseStats) {
-        const mv = getBestMove(f.types || ["Normal"], f.baseStats, f.speciesId, f.moveTier || 0, null);
+        const mv = getBestMove(f.types || ["Normal"], f.baseStats, f.speciesId, f.moveTier || 0, f.heldItem || null);
         if (mv && Number(mv.power) > 0) return mv;
       }
     } catch (_) {}
     return { type: (f.types || ["Normal"])[0], power: 55 + 20 * (f.moveTier || 0), isSpecial: false };
+  }
+  // Held item effects in the simulation (both sides): damage dealt x off, damage taken / def, from the brain's
+  // item table (Metronome's type switch is already in the move, so it counts +20%). Our items include their
+  // pairings with relics and passives.
+  function simItem(m, mv, syn) {
+    const id = m.heldItem?.id, b = window.__pokelikeBrain;
+    if (!id || !b || typeof b.heldEffect !== "function") return { off: 1, def: 1 };
+    try {
+      const e = b.heldEffect(id, { moveType: mv && mv.type, types: m.types || [], special: !!(mv && mv.isSpecial), dual: (m.types || []).length > 1, syn });
+      return { off: id === "metronome" ? 1.2 : e.off || 1, def: e.def || 1 };
+    } catch (_) { return { off: 1, def: 1 }; }
   }
   function hitDamage(att, def, mv) {
     const A = statAt(mv.isSpecial ? (att.bs.special) : att.bs.atk, att.level);
     const D = statAt(mv.isSpecial ? (def.bs.spdef || def.bs.special) : def.bs.def, def.level);
     const eff = (def.types || []).reduce((x, d) => x * typeMult(mv.type, d), 1);
     const stab = (att.types || []).includes(mv.type) ? 1.5 : 1;
-    return ((((2 * att.level) / 5 + 2) * Number(mv.power) * A / Math.max(D, 1)) / 50 + 2) * stab * eff;
+    return ((((2 * att.level) / 5 + 2) * Number(mv.power) * A / Math.max(D, 1)) / 50 + 2) * stab * eff * (att.it ? att.it.off : 1) / (def.it ? def.it.def : 1);
   }
   // Typical stats for a foe we only know by types and level (trainers, wild Pokemon).
   const DEFAULT_BS = { hp: 60, atk: 70, def: 65, speed: 65, special: 65, spdef: 65 };
@@ -893,18 +904,21 @@
     if (!foes || !foes.length) return null;
     foes = foes.map(f => (f.baseStats ? f : { ...f, baseStats: DEFAULT_BS, types: f.types && f.types.length ? f.types : ["Normal"] }));
     const team = (state.team || []).filter(Boolean);
+    const syn = itemSynergies();
     const startHp = (m, i) => (hpNow ? hpNow[i] : healed ? (m.maxHp || hpAt((m.baseStats || {}).hp, m.level)) : Math.max(0, m.currentHp || 0));
     const ours = order.filter(i => team[i] && startHp(team[i], i) > 0).map(i => {
       const m = team[i], bs = m.baseStats || {};
       const max = m.maxHp || hpAt(bs.hp, m.level);
-      return { idx: i, name: m.name, level: m.level, types: m.types || [], bs, mv: simMove(m), hp: startHp(m, i), max };
+      const mv = simMove(m);
+      return { idx: i, name: m.name, level: m.level, types: m.types || [], bs, mv, it: simItem(m, mv, syn), hp: startHp(m, i), max };
     });
     const extra = handicapFor(foes);
     const theirs = foes.map(f => {
       const bs = { ...f.baseStats, spdef: f.baseStats.spdef || f.baseStats.special };
       const lv = f.level + extra;
       const max = hpAt(bs.hp, lv);
-      return { name: f.name, level: lv, types: f.types || [], bs, mv: foeMove(f), hp: max, max };
+      const mv = foeMove(f);
+      return { name: f.name, level: lv, types: f.types || [], bs, mv, it: simItem(f, mv), hp: max, max };
     });
     if (!ours.length) return { p: 0, won: false, margin: -1, hpLeft: team.map(() => 0), ours: [], theirs: theirs.map(t => t.name) };
     let i = 0, j = 0, turns = 0;

@@ -299,6 +299,20 @@ test("Rare Candy reward: in the tower it is rated on the carry, not on a fresh l
   check(r.all === 0 && r.carry === 1 && r.tm === 2, JSON.stringify(r));
 });
 
+test("Simulation counts held items: a foe's Wide Lens lowers our margin, our own Wide Lens raises it", async (page, check) => {
+  await tower(page);
+  const r = await page.evaluate(() => {
+    const carry = mon(142, 20, 1, 0); carry._isStarter = true; state.team = [carry]; state.passives = [];
+    const f = () => { const x = foe(65, 20); return { ...x, baseStats: __POKEDEX__[65].baseStats, types: __POKEDEX__[65].types }; };
+    const base = __t.simOnce([f()], true, [0]).margin;
+    const foeLens = __t.simOnce([{ ...f(), heldItem: { id: "wide_lens" } }], true, [0]).margin;
+    const g = () => ({ ...f(), level: 26 }); const hard = __t.simOnce([g()], true, [0]).margin;
+    carry.heldItem = { id: "wide_lens" }; const ourLens = __t.simOnce([g()], true, [0]).margin - hard; carry.heldItem = null;
+    return { base, foeLens, ourLens };
+  });
+  check(r.foeLens < r.base && r.ourLens > 0, JSON.stringify(r));
+});
+
 test("Snowball: stacking boosts (Power Herb, Wise Glasses) rank with Power Bracer; Sun Stone grows with boost sources", async (page, check) => {
   await tower(page);
   const r = await page.evaluate(() => {
