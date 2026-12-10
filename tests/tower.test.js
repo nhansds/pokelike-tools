@@ -260,4 +260,31 @@ test("Shiny: a shiny catch card is read as shiny (class, sprite or star) and a p
   check(r.join(",") === "true,true,true,false", r.join(","));
 });
 
+test("Catch relic fit: with speed relics (Flying Memory, Sky Plate) fast Raichu gains on slow Kingler; Big Root marks Grass", async (page, check) => {
+  await tower(page);
+  const r = await page.evaluate(() => {
+    const carry = mon(142, 20, 1, 0); carry._isStarter = true; state.team = [carry];
+    const card = id => ({ bs: __POKEDEX__[id].baseStats });
+    const one = t => [{ type: t, have: 1, next: 2, tier: 0, isNew: false }];
+    const plain = { rai: __t.towerTraitBonus(["Electric"], one("Electric"), card(26)), kin: __t.towerTraitBonus(["Water"], one("Water"), card(99)) };
+    state.passives = [{ id: "st_flying_memory" }, { id: "flying_speed" }];
+    const fast = { rai: __t.towerTraitBonus(["Electric"], one("Electric"), card(26)), kin: __t.towerTraitBonus(["Water"], one("Water"), card(99)) };
+    state.passives = [{ id: "lifesteal" }];
+    const root = { grass: __t.towerTraitBonus(["Grass"], one("Grass"), card(1)), water: __t.towerTraitBonus(["Water"], one("Water"), card(99)) };
+    return { plain, fast, root };
+  });
+  check(r.fast.rai - r.fast.kin > r.plain.rai - r.plain.kin + 0.2 && r.root.grass > r.root.water, JSON.stringify(r));
+});
+
+test("Catch nodes in the tower: worth something for traits, less for a second catch on the same path, nothing in story", async (page, check) => {
+  await tower(page);
+  const r = await page.evaluate(() => {
+    state.team = [mon(142, 20, 1, 0)];
+    const t = [__t.towerCatchNodeValue(0), __t.towerCatchNodeValue(1)];
+    state.isEndlessMode = false;
+    return t.concat(__t.towerCatchNodeValue(0));
+  });
+  check(r[0] > 0.2 && r[1] < r[0] && r[2] === 0, JSON.stringify(r));
+});
+
 run();
