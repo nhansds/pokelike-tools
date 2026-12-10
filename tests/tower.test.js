@@ -486,6 +486,19 @@ test("Route uses the engine level curve: far behind a boss that levels beat, tra
   check(r.type === "trainer" && r.curve && r.curve.length > 2, `picked ${r.type} dl=${r.dl} P=${JSON.stringify(r.P)} ctx=${r.hpSlopeCtx} ${JSON.stringify(r.plan)} ${JSON.stringify(r.curve)}\n${r.log}`);
 });
 
+test("Collecting only on cleared stages: no Pokedex or shiny bonus on the first stage not yet beaten", async (page, check) => {
+  await tower(page);
+  const r = await page.evaluate(() => {
+    window.getMaxTowerStageCleared = () => 3;
+    const at = st => { endlessState.stageNumber = st; return { c: __t.collectStage(), dex: __t.dexBonus(), shiny: __t.shinyBonus() }; };
+    const out = { s3: at(3), s4: at(4) };
+    state.passives = [{ id: "shiny_dmg" }]; out.s4relic = at(4).shiny; state.passives = [];
+    delete window.getMaxTowerStageCleared;
+    return out;
+  });
+  check(r.s3.c && r.s3.dex > 0 && r.s3.shiny === 1 && !r.s4.c && r.s4.dex === 0 && r.s4.shiny === 0 && r.s4relic === 1, JSON.stringify(r));
+});
+
 test("Snowball: stacking boosts (Power Herb, Wise Glasses) rank with Power Bracer; Sun Stone grows with boost sources", async (page, check) => {
   await tower(page);
   const r = await page.evaluate(() => {

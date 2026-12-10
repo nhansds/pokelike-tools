@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = "0.5.30";
+  const VERSION = "0.5.31";
   const OPTIONS = {
     tickMs: 500,
     stuckMs: 25000,
@@ -2354,7 +2354,7 @@
   function shinyKeep(i) {
     const m = (state.team || [])[i];
     if (!m || !(m.isShiny || m.isAurora) || m === towerCarry() || !hasGoodCarry()) return 0;
-    return SHINY_KEEP + shinyBonus();
+    return (collectStage() ? SHINY_KEEP : 0) + shinyBonus();
   }
   // Expected worth of a mystery offer replacing member i (type null = any offer).
   function offerValue(i, type) {
@@ -2398,8 +2398,19 @@
   // shiny collection (shiny tower starters), and in the tower shinies count extra for traits.
   // A shiny has no stat advantage (createInstance only changes the sprite), so the bonus is small: the
   // collection and run score. In the tower, Shiny Power / Shiny Guard make each shiny worth more.
+  // Collecting (shinies, new Pokedex entries) only on tower stages we have already cleared: on the first stage
+  // not yet beaten (Sinnoh now) every catch is for winning. The game's getMaxTowerStageCleared() tells which.
+  function collectStage() {
+    try {
+      if (!isTower()) return true;
+      const stage = Number(endlessState?.stageNumber) || 1;
+      const cleared = typeof getMaxTowerStageCleared === "function" ? Number(getMaxTowerStageCleared()) : 3;
+      return stage <= (isFinite(cleared) ? cleared : 3);
+    } catch (_) { return true; }
+  }
   function shinyBonus() {
-    let v = 1;
+    // The collection part counts only where collecting is on; Shiny Power / Shiny Guard are fight value and stay.
+    let v = collectStage() ? 1 : 0;
     try { if (isTower()) for (const p of state.passives || []) if (p && (p.id === "shiny_dmg" || p.id === "shiny_def")) v += 1; } catch (_) {}
     return v;
   }
@@ -2408,6 +2419,7 @@
   // pokelikeBotDexBonus sets how much it is worth (default 0.8, "0" turns it off).
   const DEX_SEEN_KEY = "pokelikeBotDexSeen";
   function dexBonus() {
+    if (!collectStage()) return 0;
     const v = Number(localStorage.getItem("pokelikeBotDexBonus"));
     return localStorage.getItem("pokelikeBotDexBonus") != null && isFinite(v) ? Math.max(0, v) : 0.8;
   }
