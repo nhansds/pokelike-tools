@@ -223,6 +223,20 @@ test("Pokedex: a species never caught gets a catch bonus (game's Pokedex first, 
   check(!r.own.pidgey && r.own.pikachu && r.game.pidgey && !r.game.pikachu && r.bonus > 0.5 && r.off === 0, JSON.stringify(r));
 });
 
+test("Shinies: with a good carry a shiny member is kept (worth more), not with a weak or under-levelled carry", async (page, check) => {
+  await tower(page);
+  const r = await page.evaluate(() => {
+    const shiny = mon(16, 20, 1, 0); shiny.isShiny = true;
+    const set = (carry) => { carry._isStarter = true; state.team = [carry, shiny, mon(81, 20, 1, 0)]; };
+    const diff = () => __t.keepValue(1) - (() => { shiny.isShiny = false; const v = __t.keepValue(1); shiny.isShiny = true; return v; })();
+    set(mon(142, 30, 1, 0)); const good = diff();      // Aerodactyl L30
+    set(mon(142, 15, 1, 0)); const low = diff();       // Aerodactyl below the team
+    set(mon(7, 30, 1, 0)); const weak = diff();        // Squirtle carry
+    return { good, low, weak };
+  });
+  check(r.good >= 2 && r.low === 0 && r.weak === 0, JSON.stringify(r));
+});
+
 test("Snowball: stacking boosts (Power Herb, Wise Glasses) rank with Power Bracer; Sun Stone grows with boost sources", async (page, check) => {
   await tower(page);
   const r = await page.evaluate(() => {

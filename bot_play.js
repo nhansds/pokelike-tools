@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = "0.5.17";
+  const VERSION = "0.5.18";
   const OPTIONS = {
     tickMs: 500,
     stuckMs: 25000,
@@ -1967,7 +1967,8 @@
     const rest = team.filter((_, k) => k !== i);
     const dex = { id: m.speciesId, name: m.name, baseStats: statsOf(m.speciesId) };
     const r = b.scoreCatch({ ...m, carry: carryScore(dex) }, rest.length ? rest : [{ types: [] }], gyms, next, typeMult);
-    if (!isTower()) return r.score;
+    const shiny = shinyKeep(i);
+    if (!isTower()) return r.score + shiny;
     // Tower: what this member gives through traits counts more than its own power (fainted members count too)
     let v = r.score - (1 - TOWER_SOLO_W) * (1.5 * (r.carry || 0) + 0.5 * (r.potential || 0));
     const counts = teamTypeCounts(state.team);
@@ -1975,7 +1976,22 @@
       const n = counts[t] || 0, w = traitW(t);
       v += n > 0 && n % 2 === 0 ? 0.8 * w + 0.3 * relicsWaitingOn(t) : 0.15 * w;
     }
-    return v;
+    return v + shiny;
+  }
+  // Once the run has a good carry, the rest of the team doesn't have to be the strongest possible, so keep the
+  // shinies we have: a shiny member is only replaced (catch or Wonder Trade) by a clearly better offer.
+  // Good carry = carry score >= 1.5 (Thundurus, Aerodactyl, Alakazam...) and the highest level on the team.
+  const SHINY_KEEP = 1.5;
+  function hasGoodCarry() {
+    const carry = towerCarry();
+    if (!carry) return false;
+    const top = Math.max(...(state.team || []).filter(m => m && m !== carry).map(m => m.level || 1), 0);
+    return carryScore({ id: carry.speciesId, name: carry.name, baseStats: carry.baseStats }) >= 1.5 && (carry.level || 1) >= top;
+  }
+  function shinyKeep(i) {
+    const m = (state.team || [])[i];
+    if (!m || !(m.isShiny || m.isAurora) || m === towerCarry() || !hasGoodCarry()) return 0;
+    return SHINY_KEEP + shinyBonus();
   }
   // Expected worth of a mystery offer replacing member i (type null = any offer).
   function offerValue(i, type) {
