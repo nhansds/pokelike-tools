@@ -2918,6 +2918,19 @@
       clearFights() { window.__pokelikeBotFights = []; localStorage.removeItem(FIGHTS_KEY); localStorage.removeItem(DECISIONS_KEY); },
       towerLearned() { const d = towerLearn(); return { runs: d.runs, avgBosses: d.runs ? +(d.prog / d.runs).toFixed(2) : 0, relics: Object.fromEntries(Object.keys(d.relics).map(k => [k, +towerLearned("relics", k).toFixed(2)])), traits: Object.fromEntries(Object.keys(d.traits).map(k => [k, +towerLearned("traits", k).toFixed(2)])) }; },
       resetTowerLearn() { localStorage.removeItem(TOWER_LEARN_KEY); },
+      // Relics in the game's pool that have no hand-set score here (they get a rough guess by category).
+      // Copies "id | name | types | description" lines to the clipboard.
+      relicGaps() {
+        const pool = typeof PASSIVE_ITEM_POOL !== "undefined" ? PASSIVE_ITEM_POOL : [];
+        const need = typeof PASSIVE_REQUIRED_TYPE !== "undefined" ? PASSIVE_REQUIRED_TYPE : {};
+        const syn = typeof PASSIVE_SYNERGY_TYPES !== "undefined" ? PASSIVE_SYNERGY_TYPES : {};
+        const lines = pool.filter(r => r && r.id && !r.retired && !RELIC_TABLE[r.id])
+          .map(r => `${r.id} | ${r.name} | ${need[r.id] ? "needs " + need[r.id] : (syn[r.id] || []).join("/") || "-"} | ${String(r.desc || "").replace(/<[^>]*>/g, "").replace(/\s+/g, " ").trim()}`);
+        const text = lines.join("\n");
+        try { if (typeof copy === "function") copy(text); else navigator.clipboard.writeText(text); } catch (_) {}
+        console.log(`[Pokelike Bot] ${lines.length} of ${pool.length} relics have no hand-set score (copied):\n${text}`);
+        return lines.length;
+      },
       decisions() { try { return JSON.parse(localStorage.getItem(DECISIONS_KEY) || "[]"); } catch (_) { return []; } },
       brain() { return window.__pokelikeBrain?.summary(); },
       resetBrain() { window.__pokelikeBrain?.reset(); },
