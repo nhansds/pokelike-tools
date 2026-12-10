@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = "0.5.14";
+  const VERSION = "0.5.15";
   const OPTIONS = {
     tickMs: 500,
     stuckMs: 25000,
@@ -1522,11 +1522,28 @@
     if (!btn || btn.disabled || /disabled|used/i.test(btn.className) || !visible(btn) || Number(getComputedStyle(btn).opacity) < 0.6) return null;
     return btn;
   }
-  // What a trait tier is worth to a team built around one carry (from the game's trait descriptions):
-  // levels, attack, speed, crits, extra attacks and healing first; defense and "when one of ours faints" last.
-  // Snowballing traits rank highest: Bug (levels that stay for the whole run) and Dragon (+ATK on every KO, stacking).
-  const TRAIT_W = { Bug: 1.7, Dragon: 1.6, Fire: 1.4, Electric: 1.4, Flying: 1.3, Dark: 1.3, Grass: 1.2, Ghost: 1, Psychic: 1,
-    Ground: 0.9, Fairy: 0.9, Ice: 0.9, Water: 0.9, Steel: 0.7, Poison: 0.7, Normal: 0.7, Rock: 0.6, Fighting: 0.5 };
+  // What a trait tier is worth to a team built around one carry (from the game's trait descriptions; one stage
+  // is x1.5 / x0.67):
+  //   Bug       +1 Level after fight (15% a tier, sure at 7)            levels stay for the run: snowball
+  //   Dragon    +1 ATK/SpATK stage per KO per tier                      snowball within a fight
+  //   Fire      +1 ATK/SpATK stage per tier at fight start
+  //   Electric  20% a tier to attack again, +1 attack at 5              more hits = more on-hit effects
+  //   Water     33/67/100% on hit: enemy -1/-2/-3 Spd, ATK and SpATK    offense and defense on every hit
+  //   Flying    +1 Speed stage for the party (only for a slow carry, see traitFit)
+  //   Dark      +25% crit chance per tier
+  //   Grass     heal 15% of damage dealt per tier
+  //   Poison    +1 poison stack per hit per tier, 5% max HP a turn      % damage: good vs tanky bosses
+  //   Fairy     enemy -1 ATK/SpATK stage per tier at fight start
+  //   Steel     -15% damage taken per tier (90% at 6)
+  //   Ghost     execute below 15% HP a tier (50% + heal from 4)
+  //   Psychic   10% of damage splashes to all enemies per tier
+  //   Normal    +25% max HP per tier
+  //   Ice       12% freeze per tier, +10% damage to frozen
+  //   Ground    enemy -1 Speed stage (only for a slow carry)
+  //   Rock      33/67/100%: +1/+2/+3 DEF & SpDEF after attacking
+  //   Fighting  survivors +ATK when one of ours faints: the carry leads, so it rarely fires
+  const TRAIT_W = { Bug: 1.7, Dragon: 1.6, Fire: 1.4, Electric: 1.4, Water: 1.35, Flying: 1.3, Dark: 1.3, Grass: 1.2,
+    Poison: 1.15, Fairy: 1.1, Steel: 1.1, Ghost: 1, Psychic: 1, Normal: 1, Ice: 0.9, Ground: 0.9, Rock: 0.8, Fighting: 0.4 };
   // Owned relics that only work once a trait is active (Flame Plate needs the Fire trait; Flying Gem, Swift Wing
   // and Flyinium Z need Speed boosts, which the Flying trait gives).
   function relicsWaitingOn(type) {
@@ -1552,8 +1569,9 @@
   // starter). Traits work for the whole party, not only Pokemon of that type, so what matters is the carry's needs:
   //   Flying (+Speed stages for us) and Ground (-Speed for them) help a slow carry and do little for a fast one
   //     (Aerodactyl at 130 Speed already moves first) - relics that need Speed boosts still add their own bonus.
-  //   Fire, Dragon, Electric, Dark, Ghost, Grass, Ice make the carry hit harder or heal it: more for a carry.
-  const OFFENSE_TRAITS = new Set(["Fire", "Dragon", "Electric", "Dark", "Ghost", "Grass", "Ice"]);
+  //   Fire, Dragon, Electric, Dark, Ghost, Grass, Ice, Water, Poison, Psychic make the carry hit harder, heal it or
+  //     trigger on its hits: more for a carry.
+  const OFFENSE_TRAITS = new Set(["Fire", "Dragon", "Electric", "Dark", "Ghost", "Grass", "Ice", "Water", "Poison", "Psychic"]);
   function traitFit(type) {
     const carry = towerCarry();
     const bs = carry && (carry.baseStats || statsOf(carry.speciesId));

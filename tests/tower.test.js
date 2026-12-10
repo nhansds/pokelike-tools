@@ -148,7 +148,7 @@ test("Catch cards: reads the game's trait line under each card (wrapped or flat 
     flat.innerHTML = '<div class="poke-card" id="a">Magnemite</div><div>1/2 ELECTRIC 20% attack again 1/2 STEEL -15% damage taken</div><button>Reroll</button><div class="poke-card" id="b">Nidoran</div><div>1/2 POISON +1 poison on hit</div>';
     scr.appendChild(flat);
     const a = __t.cardTraitInfo(wrap.querySelector(".poke-card")), b = __t.cardTraitInfo(flat.querySelector("#a")), c = __t.cardTraitInfo(flat.querySelector("#b"));
-    const carry = mon(142, 6, 1, 0); carry._isStarter = true; state.team = [carry];
+    const carry = mon(7, 6, 1, 0); carry._isStarter = true; state.team = [carry]; // slow carry: Flying matters
     return { a, b, c, pidgey: __t.towerTraitBonus(["Normal", "Flying"], a), magnemite: __t.towerTraitBonus(["Electric", "Steel"], b) };
   });
   const ok = r.a.length === 2 && r.a[1].type === "Flying" && r.a[1].isNew && r.a[1].tier === 1 && r.b.length === 2 && r.b[0].type === "Electric" && !r.b[0].isNew && r.c.length === 1 && r.pidgey > r.magnemite;
@@ -193,6 +193,16 @@ test("Trait weights: with a slow carry a Flying tier beats a Steel tier; a Flyin
     return a;
   });
   check(r.fly > r.steel && r.flyGem > r.fly, JSON.stringify(r));
+});
+
+test("Trait weights from the game's descriptions: with a fast carry Water beats Normal and Steel, Fighting is last", async (page, check) => {
+  await tower(page);
+  const r = await page.evaluate(() => {
+    const carry = mon(142, 12, 1, 0); carry._isStarter = true; state.team = [carry, mon(16, 10, 1, 0)]; state.passives = [];
+    const b = t => __t.towerTraitBonus([t], [{ type: t, have: 2, next: 4, tier: 1, isNew: true }]);
+    return Object.fromEntries(["Water", "Normal", "Steel", "Poison", "Fighting", "Flying"].map(t => [t, b(t)]));
+  });
+  check(r.Water > r.Normal && r.Water > r.Steel && r.Water > r.Flying && r.Fighting < Math.min(r.Normal, r.Steel, r.Poison), JSON.stringify(r));
 });
 
 test("Snowball: stacking boosts (Power Herb, Wise Glasses) rank with Power Bracer; Sun Stone grows with boost sources", async (page, check) => {
