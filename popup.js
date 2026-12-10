@@ -1,5 +1,18 @@
 const speedToggle=document.getElementById("speedToggle"),shinyToggle=document.getElementById("shinyToggle"),resetCounter=document.getElementById("resetCounter"),debugBtn=document.getElementById("debugBtn"),botToggle=document.getElementById("botToggle"),exportFights=document.getElementById("exportFights"),status=document.getElementById("status");
-function setStatus(s){status.textContent=`${s.enabled?"fast reset ON":"fast reset OFF"} — ${s.shinyHunt?"shiny hunt ON":"shiny hunt OFF"} — ${s.bot?"bot ON":"bot OFF"}`}
+function setStatus(s){status.textContent=s.bot?"Bot is playing.":s.shinyHunt?"Shiny hunt is running.":"Bot is off."+(s.enabled?" Fast reset on.":"")}
+document.getElementById("ver").textContent="v"+chrome.runtime.getManifest().version;
+// Match the game: apply the look read from the open pokelike.xyz tab (cached, so it shows at once next time).
+function applyTheme(t){
+  if(!t)return;const r=document.documentElement.style,set=(k,v)=>{if(v)r.setProperty(k,v)};
+  if(t.font&&t.family&&!document.getElementById("gameFont")){const st=document.createElement("style");st.id="gameFont";st.textContent=`@font-face{font-family:"PokelikeGame";src:url(${t.font})}`;document.head.appendChild(st);set("--font",`"PokelikeGame","${t.family}",monospace`)}
+  else if(t.family)set("--font",`"${t.family}",monospace`);
+  set("--bg",t.bg);set("--text",t.text);
+  if(t.panel){set("--panel",t.panel.bg);set("--panel-border",t.panel.border);set("--panel-radius",t.panel.radius);set("--panel-shadow",t.panel.shadow)}
+  if(t.btn){set("--btn",t.btn.bg);set("--btn-text",t.btn.color);set("--btn-border",t.btn.border||"0");set("--btn-radius",t.btn.radius);set("--btn-shadow",t.btn.shadow||"none");set("--btn-transform",t.btn.transform)}
+  if(t.title){set("--title",t.title.color);set("--title-shadow",t.title.shadow||"none")}
+}
+chrome.storage.local.get("gameTheme").then(({gameTheme})=>applyTheme(gameTheme));
+chrome.runtime.sendMessage({type:"GET_THEME"},r=>{if(!r?.data)return;try{const t=JSON.parse(r.data);applyTheme(t);chrome.storage.local.set({gameTheme:t})}catch(_){}});
 function updateState(partial){chrome.runtime.sendMessage({type:"SET_STATE",...partial},r=>{if(r?.error){status.textContent="Error: open pokelike.xyz and try again.";return}speedToggle.checked=!!r?.enabled;shinyToggle.checked=!!r?.shinyHunt;botToggle.checked=!!r?.bot;setStatus(r||{})})}
 chrome.runtime.sendMessage({type:"GET_STATE"},r=>{const s=r||{};speedToggle.checked=!!s.enabled;shinyToggle.checked=!!s.shinyHunt;botToggle.checked=!!s.bot;setStatus(s)});
 speedToggle.addEventListener("change",()=>updateState({enabled:speedToggle.checked}));

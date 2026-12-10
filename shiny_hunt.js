@@ -340,20 +340,34 @@
     return "reset-icon-not-found";
   }
 
+  // Bottom-right badge, styled like the game's HUD panels (same look as the play bot's badge).
   function ensureBadge() {
     let badge = document.getElementById("pokelike-shiny-hunt-badge");
-    if (badge) return badge;
+    if (badge && badge.querySelector("[data-t]")) return badge;
+    badge?.remove(); // an old-style badge from an earlier version
     badge = document.createElement("div");
     badge.id = "pokelike-shiny-hunt-badge";
-    badge.style.cssText = "position:fixed;right:12px;bottom:12px;z-index:2147483647;background:rgba(0,0,0,.84);color:white;padding:8px 10px;border-radius:8px;font:12px/1.35 system-ui,-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;box-shadow:0 2px 10px rgba(0,0,0,.35);pointer-events:none;white-space:pre-line;max-width:360px";
+    badge.style.cssText = "position:fixed;right:12px;bottom:12px;z-index:2147483647;padding:8px 10px 8px 12px;font-size:11px;line-height:1.45;pointer-events:none;white-space:pre-line;max-width:360px";
+    badge.innerHTML = '<div data-t style="font-size:9px;letter-spacing:1px;text-transform:uppercase;margin-bottom:3px">Shiny hunt</div><div data-b></div>';
+    const src = [...document.querySelectorAll(".hud-box, .game-modal")].find(e => e.offsetParent !== null);
+    const cs = src && getComputedStyle(src), body = getComputedStyle(document.body);
+    const solid = c => c && c !== "rgba(0, 0, 0, 0)" && c !== "transparent" ? c : null;
+    badge.style.fontFamily = body.fontFamily || "monospace";
+    badge.style.background = (cs && solid(cs.backgroundColor)) || "rgba(18,19,28,.94)";
+    badge.style.color = (cs && cs.color) || body.color || "#f2f2f2";
+    badge.style.border = cs && cs.borderTopWidth !== "0px" ? `${cs.borderTopWidth} ${cs.borderTopStyle} ${cs.borderTopColor}` : "2px solid #3b4060";
+    badge.style.borderRadius = (cs && cs.borderTopLeftRadius) || "6px";
+    badge.style.boxShadow = (cs && cs.boxShadow !== "none" && cs.boxShadow) || "0 3px 0 rgba(0,0,0,.55)";
     document.documentElement.appendChild(badge);
     return badge;
   }
 
   function setBadge(text, good = false, warn = false) {
     const b = ensureBadge();
-    b.textContent = text;
-    b.style.background = good ? "rgba(20,120,40,.94)" : warn ? "rgba(145,85,0,.94)" : "rgba(0,0,0,.84)";
+    const col = good ? "#00ff4a" : warn ? "#ffcb05" : "#7fb2ff";
+    b.style.borderLeft = `4px solid ${col}`;
+    b.querySelector("[data-t]").style.color = col;
+    b.querySelector("[data-b]").textContent = text;
   }
 
   function beep() {

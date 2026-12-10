@@ -30,6 +30,46 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       if (tab?.id) await applyStateToTab(tab.id, tab.url, next);
       return sendResponse(next);
     }
+    // The game's own look (font, panel and button colours), so the popup can match it. The font file is read
+    // by the page itself (same origin) and handed over as a data URL, since the popup can't load it directly.
+    if (message.type === "GET_THEME") {
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (!tab?.id || !isPokelikeUrl(tab.url)) return sendResponse({ error: "Open pokelike.xyz" });
+      const [res] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, world: "MAIN", func: async () => {
+        const cs = el => el ? getComputedStyle(el) : null;
+        const pick = sel => [...document.querySelectorAll(sel)].find(e => e.offsetParent !== null) || document.querySelector(sel);
+        const body = cs(document.body), panel = cs(pick(".hud-box") || pick(".game-modal") || pick(".item-card")),
+          btn = cs(pick(".btn-primary")), title = cs(pick("h1") || pick(".screen-title") || pick("h2"));
+        const solid = c => c && c !== "rgba(0, 0, 0, 0)" && c !== "transparent" ? c : null;
+        const family = (body?.fontFamily || "").split(",")[0].trim().replace(/^["']|["']$/g, "");
+        let font = null;
+        try {
+          for (const sh of document.styleSheets) {
+            let rules; try { rules = sh.cssRules; } catch (_) { continue; }
+            for (const r of rules) {
+              if (!(r instanceof CSSFontFaceRule)) continue;
+              if (r.style.getPropertyValue("font-family").replace(/["']/g, "").trim() !== family) continue;
+              const m = /url\(["']?([^"')]+)["']?\)/.exec(r.style.getPropertyValue("src"));
+              if (!m) continue;
+              const blob = await (await fetch(new URL(m[1], sh.href || location.href))).blob();
+              if (blob.size > 600000) break;
+              font = await new Promise(ok => { const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.readAsDataURL(blob); });
+              break;
+            }
+            if (font) break;
+          }
+        } catch (_) {}
+        return JSON.stringify({
+          family, font,
+          bg: solid(body?.backgroundColor) || solid(cs(document.documentElement)?.backgroundColor),
+          text: body?.color,
+          panel: panel && { bg: solid(panel.backgroundColor), border: panel.borderTopWidth !== "0px" ? `${panel.borderTopWidth} ${panel.borderTopStyle} ${panel.borderTopColor}` : null, radius: panel.borderTopLeftRadius, shadow: panel.boxShadow !== "none" ? panel.boxShadow : null, color: panel.color },
+          btn: btn && { bg: solid(btn.backgroundColor), color: btn.color, border: btn.borderTopWidth !== "0px" ? `${btn.borderTopWidth} ${btn.borderTopStyle} ${btn.borderTopColor}` : null, radius: btn.borderTopLeftRadius, shadow: btn.boxShadow !== "none" ? btn.boxShadow : null, transform: btn.textTransform },
+          title: title && { color: title.color, shadow: title.textShadow !== "none" ? title.textShadow : null }
+        });
+      } });
+      return sendResponse({ ok: true, data: res?.result || "{}" });
+    }
     if (message.type === "EXPORT_FIGHTS") {
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
       if (!tab?.id || !isPokelikeUrl(tab.url)) return sendResponse({ error: "Open pokelike.xyz" });

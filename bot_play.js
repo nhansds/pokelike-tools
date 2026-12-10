@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = "0.5.8";
+  const VERSION = "0.5.9";
   const OPTIONS = {
     tickMs: 500,
     stuckMs: 25000,
@@ -2254,16 +2254,37 @@
     let pending = null; // node the bot (or you) entered, waiting to see what it gave
     let countedDefeat = false;
 
+    // Status badge, bottom-left, styled like the game's own HUD panels (copied from a visible .hud-box, so it
+    // uses the game's font, colours and border); the tone shows as the coloured stripe and title.
+    function gameLook(el) {
+      const src = [...document.querySelectorAll(".hud-box, .game-modal")].find(e => e.offsetParent !== null);
+      const cs = src && getComputedStyle(src), body = getComputedStyle(document.body);
+      const solid = c => c && c !== "rgba(0, 0, 0, 0)" && c !== "transparent" ? c : null;
+      el.style.fontFamily = body.fontFamily || "monospace";
+      el.style.background = (cs && solid(cs.backgroundColor)) || "rgba(18,19,28,.94)";
+      el.style.color = (cs && cs.color) || body.color || "#f2f2f2";
+      el.style.border = cs && cs.borderTopWidth !== "0px" ? `${cs.borderTopWidth} ${cs.borderTopStyle} ${cs.borderTopColor}` : "2px solid #3b4060";
+      el.style.borderRadius = (cs && cs.borderTopLeftRadius) || "6px";
+      el.style.boxShadow = (cs && cs.boxShadow !== "none" && cs.boxShadow) || "0 3px 0 rgba(0,0,0,.55)";
+    }
     function badge(text, tone) {
       let b = document.getElementById("pokelike-bot-badge");
+      if (b && !b.querySelector("[data-t]")) { b.remove(); b = null; } // an old-style badge from an earlier version
       if (!b) {
         b = document.createElement("div");
         b.id = "pokelike-bot-badge";
-        b.style.cssText = "position:fixed;left:12px;bottom:12px;z-index:2147483647;color:#fff;padding:8px 10px;border-radius:8px;font:12px/1.35 system-ui,sans-serif;box-shadow:0 2px 10px rgba(0,0,0,.35);pointer-events:none;white-space:pre-line;max-width:340px";
+        b.style.cssText = "position:fixed;left:12px;bottom:12px;z-index:2147483647;padding:8px 10px 8px 12px;font-size:11px;line-height:1.45;pointer-events:none;white-space:pre-line;max-width:340px;image-rendering:pixelated";
+        b.innerHTML = '<div data-t style="font-size:9px;letter-spacing:1px;text-transform:uppercase;margin-bottom:3px"></div><div data-b></div>';
         document.documentElement.appendChild(b);
+        b._styledAt = 0;
       }
-      b.textContent = text;
-      b.style.background = tone === "good" ? "rgba(20,120,40,.94)" : tone === "warn" ? "rgba(145,85,0,.94)" : "rgba(0,0,0,.84)";
+      if (Date.now() - (b._styledAt || 0) > 10000) { gameLook(b); b._styledAt = Date.now(); } // the game may switch theme
+      const col = tone === "good" ? "#00ff4a" : tone === "warn" ? "#ffcb05" : "#7fb2ff";
+      b.style.borderLeft = `4px solid ${col}`;
+      const t = b.querySelector("[data-t]");
+      t.textContent = `Pokelike bot v${VERSION}${tone === "warn" ? " · stopped" : ""}`;
+      t.style.color = col;
+      b.querySelector("[data-b]").textContent = text;
     }
 
     function beep() {
@@ -2817,7 +2838,7 @@
         if (again) { lastActionAt = Date.now(); clickEl(again); note = "tower stage cleared - Play Again"; }
         else if (idleFor > 4000) return learn(screen);
         else note = "tower stage cleared: looking for Play Again";
-        return badge(`Bot on (v${VERSION}) - ${note}`);
+        return badge(note);
       }
       if (screen === "win-screen") { if (towerRun) logDecision("tower-end", [], "won", { bosses: towerLearnRecord(), at: lastTowerTag?.at, relics: lastTowerTag?.relics, team: lastTeam }); return halt("run won"); }
       if (hasState && isTower()) towerRun = true;
@@ -2839,10 +2860,10 @@
           && (!screen || screen === "title-screen" || !document.getElementById(screen))
           && Date.now() - lastActionAt >= 800) {
         const t = towerMenuStep();
-        if (t) { lastActionAt = Date.now(); note = t; return badge(`Bot on (v${VERSION}) - ${note}`); }
+        if (t) { lastActionAt = Date.now(); note = t; return badge(note); }
         if (screen !== "title-screen") {
           if (idleFor > 6000) return learn(screen || "tower-menu");
-          note = "tower: looking for the way back in"; return badge(`Bot on (v${VERSION}) - ${note}`);
+          note = "tower: looking for the way back in"; return badge(note);
         }
       }
       if (hasState && isTower()) { try { towerLearnTrack(); } catch (_) {} lastTowerTag = towerTag(); lastTeam = (state.team || []).map(m => `${m.name} L${m.level}${m.heldItem ? " @" + (m.heldItem.name || m.heldItem.id) : ""}`); }
@@ -2857,7 +2878,7 @@
         const regionBtn = !towerMode && REGION_BTN_RE[region()] && regionClickedOn !== screen
           ? items.find(el => REGION_BTN_RE[region()].test(text(el)) && !AVOID_TITLE_RE.test(text(el)) && !/silver[_ ]?powder/i.test(text(el)))
           : null;
-        if (regionBtn) { regionClickedOn = screen; lastActionAt = Date.now(); clickEl(regionBtn); note = `${screen.replace("-screen", "")}: region ${region()}`; return badge(`Bot on (v${VERSION}) - ${note}`); }
+        if (regionBtn) { regionClickedOn = screen; lastActionAt = Date.now(); clickEl(regionBtn); note = `${screen.replace("-screen", "")}: region ${region()}`; return badge(note); }
         const pick = screen === "title-screen"
           ? items.find(el => NEW_RUN_RE.test(text(el)) && !AVOID_TITLE_RE.test(text(el)))
           : items.find(el => /confirm|start|go\b|begin|next/i.test(text(el)) && !AVOID_TRAINER_RE.test(text(el))) || items.find(el => !AVOID_TRAINER_RE.test(text(el)));
@@ -2877,23 +2898,23 @@
 
       if (hasState && Date.now() - lastActionAt >= 800) {
         const ev = handleEeveeChoice();
-        if (ev) { note = ev; return badge(`Bot on (v${VERSION}) - ${note}`); }
+        if (ev) { note = ev; return badge(note); }
       }
       if (hasState) {
         const evoNote = handleEvolution();
-        if (evoNote) { note = evoNote; return badge(`Bot on (v${VERSION}) - ${note}`); }
+        if (evoNote) { note = evoNote; return badge(note); }
       }
       if (hasState && Date.now() - lastActionAt >= 600) {
         const tmNote = handleMoveTutor() || handleItemModal();
-        if (tmNote) { note = tmNote; return badge(`Bot on (v${VERSION}) - ${note}`); }
+        if (tmNote) { note = tmNote; return badge(note); }
       }
-      if (screen === "item-screen" && hasState) { note = handleItemScreen(); return badge(`Bot on (v${VERSION}) - ${note}`); }
-      if (screen === "catch-screen" && hasState) { note = handleCatchScreen(); return badge(`Bot on (v${VERSION}) - ${note}`); }
+      if (screen === "item-screen" && hasState) { note = handleItemScreen(); return badge(note); }
+      if (screen === "catch-screen" && hasState) { note = handleCatchScreen(); return badge(note); }
       if (screen === "swap-screen" && hasState && !state.savedTrade) {
         // A trade-release screen (endless modes) shares this screen; the bot declines those (cancel).
         note = handleSwapScreen(idleFor);
         if (note === "learn") return learn(screen);
-        return badge(`Bot on (v${VERSION}) - ${note}`);
+        return badge(note);
       }
       if (HUMAN_SCREENS.has(screen)) { note = `waiting for you (${screen.replace("-screen", "")})`; return badge(`Bot on - ${note}`); }
 
@@ -2904,15 +2925,15 @@
 
       if (screen === "map-screen") {
         const confirmNote = handleResetConfirm();
-        if (confirmNote) { note = confirmNote; return badge(`Bot on (v${VERSION}) - ${note}`); }
+        if (confirmNote) { note = confirmNote; return badge(note); }
         // A pop-up (item, Move Tutor...) is open over the map: never click map nodes behind it.
         if ([...document.querySelectorAll("#item-equip-modal, .item-equip-overlay, .equip-item-name")].some(visible)) {
-          note = "pop-up open"; return badge(`Bot on (v${VERSION}) - ${note}`);
+          note = "pop-up open"; return badge(note);
         }
         const rerollNote = maybeRerollMap0(window.__pokelikeBrain);
-        if (rerollNote) { note = rerollNote; return badge(`Bot on (v${VERSION}) - ${note}`); }
+        if (rerollNote) { note = rerollNote; return badge(note); }
         const bagNote = manageBag();
-        if (bagNote) { note = bagNote; return badge(`Bot on (v${VERSION}) - ${note}`); }
+        if (bagNote) { note = bagNote; return badge(note); }
         // Re-use the node chosen before a lead swap, so the swap and the click go together.
         let node = chosen && Date.now() - chosen.at < 5000 && getAccessibleNodes(state.map).find(n => n.id === chosen.id) || pickNode();
         chosen = null;
@@ -2931,7 +2952,7 @@
             chosen = { id: node.id, at: Date.now() };
             lastActionAt = Date.now();
             note = `team order set for ${what}`;
-            return badge(`Bot on (v${VERSION}) - ${note}`);
+            return badge(note);
           }
           if (node.type !== "battle") console.log(`[Pokelike Bot] order for ${what}: keeping ${(state.team || []).map(m => m.name).join(" > ")}`);
         }

@@ -1,15 +1,62 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Pokelike Speed + Shiny Hunt v1</title><style>
-body{width:320px;margin:0;padding:14px;font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}h1{font-size:16px;margin:0 0 12px}label{display:flex;align-items:center;gap:10px;font-size:14px;cursor:pointer;margin:10px 0}input[type=checkbox]{width:18px;height:18px}button{margin-top:8px;width:100%;padding:7px 8px;border-radius:6px;border:1px solid #aaa;background:#fff;cursor:pointer}p{font-size:12px;margin:10px 0 0;color:#555;line-height:1.35}#status{font-weight:600;color:#333}.warn{color:#8a5a00}code{font-size:11px}.credit{color:#444}
-</style></head><body><h1>Pokelike Speed + Shiny Hunt v1</h1>
-<label><input id="speedToggle" type="checkbox"><span>Fast reset patch</span></label>
-<label><input id="shinyToggle" type="checkbox"><span>Auto reset until starter shiny</span></label>
-<label><input id="botToggle" type="checkbox"><span>Play bot (to the Champion)</span></label>
-<button id="resetCounter">Reset counter</button>
-<button id="exportFights">Copy new fights (short)</button>
-<button id="exportAll">Copy everything (long JSON)</button>
-<button id="debugBtn">Debug shiny detection</button>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Pokelike Tools</title><style>
+/* Looks like the game: the colours, panel/button style and font below are defaults (dark, pixel-art HUD);
+   popup.js replaces them with the ones read from the open pokelike.xyz tab (see GET_THEME). */
+:root{
+  --font:"Press Start 2P","Pixelify Sans","Courier New",monospace;
+  --bg:#12131c;--text:#f2f2f2;--muted:#9aa0b8;
+  --panel:#1f2233;--panel-border:2px solid #3b4060;--panel-radius:6px;--panel-shadow:0 3px 0 #0a0b12;
+  --btn:#e3350d;--btn-text:#fff;--btn-border:2px solid #7c1b06;--btn-radius:6px;--btn-shadow:0 3px 0 #7c1b06;--btn-transform:uppercase;
+  --title:#ffcb05;--title-shadow:2px 2px 0 #2a75bb;
+  --on:#00ff4a;--off:#4a4f6e;
+}
+*{box-sizing:border-box}
+body{width:340px;margin:0;padding:12px;background:var(--bg);color:var(--text);font-family:var(--font);font-size:11px;line-height:1.5;image-rendering:pixelated}
+header{display:flex;align-items:center;gap:10px;margin-bottom:10px}
+header img{width:32px;height:32px;image-rendering:pixelated}
+h1{margin:0;font-size:14px;letter-spacing:.5px;color:var(--title);text-shadow:var(--title-shadow);text-transform:uppercase}
+.ver{font-size:9px;color:var(--muted)}
+.box{background:var(--panel);border:var(--panel-border);border-radius:var(--panel-radius);box-shadow:var(--panel-shadow);padding:8px 10px;margin-bottom:10px}
+.box h2{margin:0 0 6px;font-size:10px;letter-spacing:1px;color:var(--muted);text-transform:uppercase}
+label.sw{display:flex;align-items:center;justify-content:space-between;gap:10px;cursor:pointer;padding:6px 0;font-size:11px}
+label.sw+label.sw{border-top:1px dashed color-mix(in srgb,var(--muted) 35%,transparent)}
+label.sw input{display:none}
+.knob{flex:none;position:relative;width:38px;height:18px;border-radius:3px;background:var(--off);box-shadow:inset 0 -3px 0 rgba(0,0,0,.35);transition:background .15s}
+.knob::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:2px;background:#fff;box-shadow:0 2px 0 rgba(0,0,0,.4);transition:left .15s}
+input:checked+.knob{background:var(--on)}
+input:checked+.knob::after{left:22px}
+.hint{display:block;font-size:9px;color:var(--muted);margin-top:2px}
+button{display:block;width:100%;margin:6px 0 0;padding:8px;font:inherit;font-size:10px;cursor:pointer;color:var(--btn-text);background:var(--btn);border:var(--btn-border);border-radius:var(--btn-radius);box-shadow:var(--btn-shadow);text-transform:var(--btn-transform);letter-spacing:.5px}
+button:hover{filter:brightness(1.12)}
+button:active{transform:translateY(2px);box-shadow:none}
+button.alt{background:var(--panel);color:var(--text);border:var(--panel-border);box-shadow:var(--panel-shadow)}
+.row{display:flex;gap:6px}.row button{flex:1}
+#status{margin:0;padding:6px 8px;font-size:10px;border-radius:var(--panel-radius);background:rgba(0,0,0,.35);border-left:4px solid var(--title);min-height:28px}
+details{margin-top:8px;font-size:9px;color:var(--muted)}
+details summary{cursor:pointer;text-transform:uppercase;letter-spacing:1px}
+details p{margin:6px 0 0}
+code{font-family:inherit;color:var(--text)}
+</style></head><body>
+<header><img src="icons/icon48.png" alt=""><div><h1>Pokelike Tools</h1><div class="ver" id="ver"></div></div></header>
+
+<div class="box"><h2>Bot</h2>
+  <label class="sw"><span>Play bot<span class="hint">Story to the Champion, or the Battle Tower</span></span><input id="botToggle" type="checkbox"><span class="knob"></span></label>
+</div>
+
+<div class="box"><h2>Helpers</h2>
+  <label class="sw"><span>Fast reset</span><input id="speedToggle" type="checkbox"><span class="knob"></span></label>
+  <label class="sw"><span>Shiny starter hunt</span><input id="shinyToggle" type="checkbox"><span class="knob"></span></label>
+</div>
+
+<div class="box"><h2>Log</h2>
+  <button id="exportFights">Copy new log</button>
+  <button id="exportAll" class="alt">Copy everything (JSON)</button>
+</div>
+
 <p id="status">Loading…</p>
-<p class="warn">v1: detects the starter in the current run TEAM panel, ignores Pokédex, and never uses the R key.</p>
-<p>After clicking “Debug”, open the page console: <code>F12 → Console</code>.</p>
-<p class="credit">Created for / credited to nhansds — https://github.com/nhansds</p>
+
+<details><summary>More</summary>
+  <div class="row"><button id="resetCounter" class="alt">Reset counter</button><button id="debugBtn" class="alt">Debug shiny</button></div>
+  <p>Debug output goes to the page console: <code>F12 → Console</code>.</p>
+  <p>Credit: nhansds — github.com/nhansds</p>
+</details>
 <script src="popup.js"></script></body></html>
