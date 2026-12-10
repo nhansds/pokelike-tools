@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = "0.5.20";
+  const VERSION = "0.5.21";
   const OPTIONS = {
     tickMs: 500,
     stuckMs: 25000,
@@ -185,6 +185,7 @@
     let plan = null;
     try { plan = gymPlan(); } catch (_) {}
     const foes = itemFoes();
+    const syn = itemSynergies();
     return team.map((m, idx) => {
       let mv = null;
       try { mv = getMoveForPokemon(m); } catch (_) {}
@@ -210,7 +211,7 @@
         moveType: mv?.type || (m.types || [])[0], special: !!mv?.isSpecial, dual: (m.types || []).length > 1,
         canEvolve, canTm: m.currentHp > 0 && tierOf(m) < 2, heldId: m.heldItem?.id || null,
         fainted: !(m.currentHp > 0), hpFrac: m.maxHp ? Math.max(0, m.currentHp) / m.maxHp : 1,
-        tmTiers: plan ? plan.rows[idx].tmTiers : undefined
+        tmTiers: plan ? plan.rows[idx].tmTiers : undefined, syn
       };
     });
   }
@@ -729,12 +730,38 @@
     } catch (_) {}
     try { return getMoveForPokemon(m); } catch (_) { return null; }
   }
+  // Held items paired with our relics and passives (traits), as a multiplier on what the item gives:
+  //   Scope Lens   + Dark passive (crit chance) and crit relics (they trigger on crits)
+  //   King's Rock  + Electric passive (extra attacks = more flinch rolls)
+  //   Shell Bell   + Grass passive and healing relics (healing on damage dealt stacks)
+  //   Leftovers    + Normal passive (it heals a share of max HP, and Normal raises max HP) and heal relics
+  //   Quick Claw, Choice Scarf: half as useful once the party gets Speed (Flying / Ground passive, Speed relics)
+  //   Lagging Tail: much worse with Speed relics or the Flying passive (moving last wastes them)
+  // The item check before every fight (arrangeItemsFor) uses these, so items move when a new relic or passive
+  // arrives.
+  const CRIT_RELICS = ["crit_boost", "crit_lifesteal", "crit_overflow", "crit_flinch"];
+  const HEAL_RELICS = ["lifesteal", "heal_boost", "crit_lifesteal"];
+  function itemSynergies() {
+    const s = {};
+    try {
+      const t = teamTraitTiers(), ids = new Set((state.passives || []).map(p => p && p.id));
+      const lvl = k => t[k] || 0, has = a => a.filter(x => ids.has(x)).length;
+      const up = (k, base, per) => lvl(k) ? base + per * lvl(k) : 0;
+      s.scope_lens = Math.min(2, 1 + up("Dark", 0.2, 0.1) + 0.25 * has(CRIT_RELICS));
+      s.kings_rock = Math.min(1.8, 1 + up("Electric", 0.2, 0.1));
+      s.shell_bell = Math.min(1.8, 1 + up("Grass", 0.15, 0.05) + 0.2 * has(HEAL_RELICS));
+      s.leftovers = Math.min(1.6, 1 + up("Normal", 0.05, 0.1) + 0.15 * has(["heal_boost"]));
+      if (lvl("Flying") || lvl("Ground") || has(["speed_start", "lead_speed"])) s.quick_claw = s.choice_scarf = 0.5;
+      if (lvl("Flying") || [...ids].some(x => SPEED_RELICS.has(x))) s.lagging_tail = 0.3;
+    } catch (_) {}
+    return s;
+  }
   function holdValue(m, item, foes) {
     const mv = moveHolding(m, item);
     let off = 1, def = 1;
     const b = window.__pokelikeBrain;
     if (item && b && typeof b.heldEffect === "function") {
-      const e = b.heldEffect(item.id, { moveType: mv && mv.type, types: m.types || [], special: !!(mv && mv.isSpecial), dual: (m.types || []).length > 1 });
+      const e = b.heldEffect(item.id, { moveType: mv && mv.type, types: m.types || [], special: !!(mv && mv.isSpecial), dual: (m.types || []).length > 1, syn: itemSynergies() });
       off = e.off || 1; def = e.def || 1;
       if (item.id === "metronome") off = 1.2; // its type switch is already in the move above
     }

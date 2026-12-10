@@ -271,10 +271,21 @@
     amulet_coin: () => ({})              // money only
   };
   const USABLE = new Set(["sacred_ash", "rare_candy", "moon_stone", "tm_normal"]);
-  function heldEffect(id, h) {
+  function rawHeldEffect(id, h) {
     if (!id) return {};
     if (BOOSTERS[id]) { const T = BOOSTERS[id]; return { off: h.moveType === T ? 1.4 : (h.types || []).includes(T) ? 1.25 : 1 }; }
     return HELD[id] ? HELD[id](h) : { off: 1.05 }; // unknown held item: small benefit
+  }
+  // h.syn[id]: how much our relics and passives add to (or take from) this item (bot_play itemSynergies).
+  // It scales the item's gain: x1.5 makes Scope Lens's +15% a +22%; x0.5 halves Quick Claw's. Costs stay.
+  function heldEffect(id, h) {
+    const e = rawHeldEffect(id, h);
+    const m = h && h.syn && h.syn[id];
+    if (m == null || m === 1) return e;
+    const out = { ...e };
+    if (e.off > 1) out.off = 1 + (e.off - 1) * m;
+    if (e.def > 1) out.def = 1 + (e.def - 1) * m;
+    return out;
   }
   // Log-odds a set of effects adds for one Pokemon (same model as the route choice).
   function effectLogOdds(e, level) {

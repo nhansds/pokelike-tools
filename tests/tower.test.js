@@ -268,6 +268,25 @@ test("Rare Candy: in the tower it always goes to the carry, even when a fresh lo
   check(r[0] === "Aerodactyl", JSON.stringify(r));
 });
 
+test("Item pairings: Scope Lens with Dark + crit relics, Quick Claw with the Flying passive, Lagging Tail with Speed relics", async (page, check) => {
+  await tower(page);
+  const r = await page.evaluate(() => {
+    const b = window.__pokelikeBrain;
+    const carry = mon(142, 30, 1, 0); carry._isStarter = true;
+    state.team = [carry, mon(81, 30, 1, 0)]; state.passives = [];
+    const plain = __t.itemSynergies();
+    const lens0 = b.heldEffect("scope_lens", { syn: plain }).off;
+    state.passives = [{ id: "crit_boost" }, { id: "speed_start" }, { id: "lead_speed" }];
+    const s = __t.itemSynergies();
+    const lens1 = b.heldEffect("scope_lens", { syn: s }).off;
+    const claw0 = b.heldEffect("quick_claw", { slower: 1 }), claw1 = b.heldEffect("quick_claw", { slower: 1, syn: s });
+    const tail = b.heldEffect("lagging_tail", { syn: s });
+    state.passives = [];
+    return { plain, s, lens0, lens1, claw0: claw0.off, claw1: claw1.off, tailOff: tail.off, tailDef: tail.def };
+  });
+  check(Object.keys(r.plain).every(k => r.plain[k] === 1) && r.lens1 > r.lens0 && r.claw1 < r.claw0 && r.tailOff < 1.1 && r.tailDef === 0.6, JSON.stringify(r));
+});
+
 test("Snowball: stacking boosts (Power Herb, Wise Glasses) rank with Power Bracer; Sun Stone grows with boost sources", async (page, check) => {
   await tower(page);
   const r = await page.evaluate(() => {
