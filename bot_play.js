@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = "0.3.2";
+  const VERSION = "0.3.3";
   const OPTIONS = {
     tickMs: 500,
     stuckMs: 25000,
@@ -2372,6 +2372,24 @@
         try { towerStart = isTower() || (typeof endlessState !== "undefined" && !!endlessState && !!endlessState.active); } catch (_) {}
         if (!starterPick) { const list = defaultStarters(); starterPick = towerStart ? (localStorage.getItem(TOWER_STARTER_KEY) || "Aerodactyl") : (localStorage.getItem(STARTER_KEY) || list[Math.floor(Math.random() * list.length)]); }
         const want = starterPick;
+        // Tower: the starter list is the PC (#starter-choices .dex-card, name in .dex-name), filtered by a search
+        // box. Click the card whose name is exactly the one we want; if it isn't listed, type its name in the box.
+        const pcCards = [...document.querySelectorAll("#starter-choices .dex-card")].filter(visible);
+        if (pcCards.length || document.querySelector("#starter-choices .pc-box")) {
+          if (Date.now() - lastActionAt < 800) return;
+          const exact = pcCards.find(el => norm(el.querySelector(".dex-name")?.innerText).toLowerCase() === want.toLowerCase());
+          if (exact) { lastActionAt = Date.now(); clickEl(exact); note = `tower starter: ${want}`; window.__pokelikeBrain?.newRun(); }
+          else {
+            const box = document.querySelector("#starter-choices input[type='search'], #starter-choices input");
+            if (box && box.value !== want) {
+              box.focus(); box.value = want;
+              box.dispatchEvent(new Event("input", { bubbles: true })); box.dispatchEvent(new Event("change", { bubbles: true }));
+              lastActionAt = Date.now(); note = `tower starter: searching for ${want}`;
+            } else if (idleFor > 4000) return halt(`tower starter: ${want} isn't in your PC list - pick a starter yourself, or set another with localStorage.setItem("${TOWER_STARTER_KEY}", "Name")`);
+            else note = `tower starter: looking for ${want}`;
+          }
+          return badge(`Bot on (v${VERSION})\n${note}`);
+        }
         const cards = clickablesIn(document.getElementById(screen));
         const card = cards.find(el => new RegExp(want.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i").test(haystack(el)));
         if (card) { lastActionAt = Date.now(); clickEl(card); note = `starter: ${want}`; window.__pokelikeBrain?.newRun(); }
