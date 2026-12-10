@@ -28,12 +28,15 @@ function shortReport(d,since){
   out.push(`(+${easy} easy wins not shown)`);
   // Tower decisions: relic picks, catches (rerolls are only counted), and how each tower run ended.
   if(decs.length)out.push("decisions:");
+  let catches=0;
   for(const x of decs){
     if(x.kind==="reroll")continue;
+    if(x.kind==="catch"){catches++;continue}
     const at=x.tower?`T${x.tower}`:`m${x.map}`;
-    if(x.kind==="tower-end"){out.push(`${hhmm(x.t)} TOWER RUN ${x.chose.toUpperCase()} at ${x.at} | team ${(x.team||[]).join(" / ")} | relics ${(x.relics||[]).join("/")||"-"} | traits ${x.traits||"-"} | last fight ${x.lastFight||"?"}`);continue}
+    if(x.kind==="tower-end"){out.push(`${hhmm(x.t)} TOWER RUN ${x.chose.toUpperCase()} at ${x.at}${x.bosses!=null?`, ${x.bosses} bosses`:""} | team ${(x.team||[]).join(" / ")} | relics ${(x.relics||[]).join("/")||"-"} | traits ${x.traits||"-"} | last fight ${x.lastFight||"?"}`);continue}
     out.push(`${hhmm(x.t)} ${at} ${x.kind}: ${(x.options||[]).map(o=>`${o.n} ${o.v}`).join(" | ")} => ${x.chose}${x.rerolls?` (${x.rerolls} rerolls)`:""}`);
   }
+  if(catches)out.push(`(+${catches} catches not shown)`);
   // Runs: one line per run with how far it got, then the risky route picks.
   const byRun={};for(const r of routes)(byRun[r.run]=byRun[r.run]||[]).push(r);
   for(const [run,rs] of Object.entries(byRun)){
@@ -46,6 +49,13 @@ function shortReport(d,since){
       const alts=(r.options||[]).filter(o=>o.id!==r.chose).map(o=>`${o.type}${o.trainer?":"+o.trainer:""} s${o.score??""} b${o.badge??""}`).join("; ");
       out.push(`  m${r.map} hp${r.hp} fainted${r.fainted} gym${r.gymWin}/${r.gymWinHealed} ${r.why}: chose ${c.type||r.chose}${c.trainer?":"+c.trainer:""} win${c.win??""} badge${c.badge??""} path ${c.path||""}${alts?" | alt: "+alts:""}`);
     }
+  }
+  // Tower learning summary: what the bot has learned by itself, so the whole log rarely needs pasting.
+  const tl=d.towerLearn;
+  if(tl&&tl.runs){
+    const avg=tl.prog/tl.runs,adj=s=>Math.max(-.5,Math.min(.5,((s.prog/s.n-avg)/(avg+1))*s.n/(s.n+4)));
+    const fmt=o=>Object.entries(o||{}).filter(([,s])=>s.n).map(([k,s])=>[k,adj(s),s.n]).sort((a,b)=>b[1]-a[1]).map(([k,a,n])=>`${k}${a>=0?"+":""}${Math.round(a*100)}%(${n})`).join(" ");
+    out.push(`tower learned: ${tl.runs} runs, avg ${avg.toFixed(1)} bosses | relics ${fmt(tl.relics)} | traits ${fmt(tl.traits)}`);
   }
   const b=d.brain||{};
   if(b.runs)out.push(`brain: fights ${b.fights}, winRate ${b.winRate}, runs ${b.runs.n} badges ${b.runs.badges} deaths ${b.runs.deaths}, weights ${JSON.stringify(b.weights)}`);

@@ -207,4 +207,23 @@ test("Snowball: stacking boosts (Power Herb, Wise Glasses) rank with Power Brace
   check(r.herb >= 4 && r.glasses >= 4 && r.shell < 2 && r.sun3 > r.sun0 + 1, JSON.stringify(r));
 });
 
+test("Tower learning: relics from runs that beat more bosses get a bonus, ones from short runs a penalty", async (page, check) => {
+  await tower(page);
+  const r = await page.evaluate(() => {
+    localStorage.removeItem("pokelikeBotTowerLearn");
+    const carry = mon(142, 12, 1, 0); carry._isStarter = true; state.team = [carry];
+    const before = __t.relicValue({ id: "power_bracer" });
+    const play = (seed, relic, bosses) => {
+      state.runSeed = seed; state.passives = [{ id: relic }];
+      __t.towerLearnTrack();
+      window.__pokelikeBotFights = Array.from({ length: bosses }, () => ({ run: seed, tower: { at: "1-1-1" }, boss: true, result: "win" }));
+      return __t.towerLearnRecord();
+    };
+    for (let k = 0; k < 4; k++) { play(100 + k, "power_bracer", 6); play(200 + k, "lifesteal", 1); }
+    state.passives = [];
+    return { before, bracer: __t.relicValue({ id: "power_bracer" }), root: __t.relicValue({ id: "lifesteal" }), learned: [__t.towerLearned("relics", "power_bracer"), __t.towerLearned("relics", "lifesteal")], again: __t.towerLearnRecord() };
+  });
+  check(r.bracer > r.before && r.root < 3.6 && r.learned[0] > 0 && r.learned[1] < 0 && r.again === null, JSON.stringify(r));
+});
+
 run();

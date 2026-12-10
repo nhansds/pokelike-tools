@@ -37,6 +37,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         fights: JSON.parse(localStorage.getItem("pokelikeBotFights") || "[]"),
         routes: JSON.parse(localStorage.getItem("pokelikeBotRoutes") || "[]"),
         decisions: JSON.parse(localStorage.getItem("pokelikeBotDecisions") || "[]"),
+        towerLearn: JSON.parse(localStorage.getItem("pokelikeBotTowerLearn") || "null"),
         brain: window.__pokelikeBrain ? window.__pokelikeBrain.summary() : JSON.parse(localStorage.getItem("pokelikeBotBrain") || "null")
       }) });
       return sendResponse({ ok: true, data: res?.result || "[]" });

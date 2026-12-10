@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = "0.3.9";
+  const VERSION = "0.4.0";
   const OPTIONS = {
     tickMs: 500,
     stuckMs: 25000,
@@ -1457,7 +1457,7 @@
     const teamTiers = teamTraitTiers();
     let v = 0;
     const add = (type, isNew, progress) => {
-      const w = TRAIT_W[type] ?? 1;
+      const w = (TRAIT_W[type] ?? 1) * (1 + towerLearned("traits", type));
       if (isNew) v += 0.35 * w + ((teamTiers[type] || 0) < 1 ? 0.25 * relicsWaitingOn(type) : 0);
       else if (progress) v += 0.1 * w;
     };
@@ -1556,7 +1556,52 @@
   const startTraitTiers = () => { const t = teamTraitTiers(); return ["Fire", "Flying", "Ground", "Normal", "Fairy"].reduce((a, k) => a + (t[k] || 0), 0); };
   // Does the team get Speed boosts (Flying trait, Salac Berry, Quick Powder)? Swift Wing and Flying Gem need them.
   const speedSources = () => (teamTraitTiers().Flying || 0) >= 1 || (state.passives || []).some(p => p.id === "speed_start" || p.id === "lead_speed");
+  // ---- Tower learning (like the story brain, it learns by itself): after each tower run, every relic held and
+  // every trait reached is credited with how far the run got (bosses beaten). Relics/traits from runs that went
+  // further than average get a bonus, ones from short runs a penalty (at most +-50%, shrunk while data is thin).
+  const TOWER_LEARN_KEY = "pokelikeBotTowerLearn";
+  function towerLearn() {
+    try { const d = JSON.parse(localStorage.getItem(TOWER_LEARN_KEY) || "null"); if (d && d.relics) return d; } catch (_) {}
+    return { runs: 0, prog: 0, relics: {}, traits: {}, cur: null };
+  }
+  function towerLearnSave(d) { try { localStorage.setItem(TOWER_LEARN_KEY, JSON.stringify(d)); } catch (_) {} }
+  function towerLearned(kind, key) {
+    const d = towerLearn(), s = d[kind]?.[key];
+    if (!s || !s.n || !d.runs) return 0;
+    const avg = d.prog / d.runs;
+    const diff = (s.prog / s.n - avg) / (avg + 1);
+    return Math.max(-0.5, Math.min(0.5, diff * s.n / (s.n + 4)));
+  }
+  // Called every tick in a tower run: remember the relics held and the best trait tiers of this run.
+  let towerLearnSig = "";
+  function towerLearnTrack() {
+    const d = towerLearn();
+    if (!d.cur || d.cur.seed !== state.runSeed) d.cur = { seed: state.runSeed, relics: [], traits: {}, done: false };
+    for (const p of state.passives || []) if (p?.id && !d.cur.relics.includes(p.id)) d.cur.relics.push(p.id);
+    for (const [k, v] of Object.entries(teamTraitTiers())) if (v > (d.cur.traits[k] || 0)) d.cur.traits[k] = v;
+    const sig = JSON.stringify(d.cur);
+    if (sig !== towerLearnSig) { towerLearnSig = sig; towerLearnSave(d); }
+  }
+  // At the end of a tower run: credit everything with the bosses this run beat. Returns the progress.
+  function towerLearnRecord() {
+    const d = towerLearn();
+    if (!d.cur || d.cur.done) return null;
+    const seed = d.cur.seed;
+    const prog = (window.__pokelikeBotFights || loadFights()).filter(f => f.run === seed && f.tower && f.boss && f.result === "win").length;
+    d.runs++; d.prog += prog;
+    for (const id of d.cur.relics) { const s = d.relics[id] || (d.relics[id] = { n: 0, prog: 0 }); s.n++; s.prog += prog; }
+    for (const [k, v] of Object.entries(d.cur.traits)) if (v >= 1) { const s = d.traits[k] || (d.traits[k] = { n: 0, prog: 0 }); s.n++; s.prog += prog; }
+    d.cur.done = true;
+    towerLearnSave(d);
+    console.log(`[Pokelike Bot] tower run learned: ${prog} boss(es) beaten, relics ${d.cur.relics.join(", ") || "-"}`);
+    return prog;
+  }
   function relicValue(r) {
+    const v = relicValueBase(r);
+    if (!r || !r.id || !isTower() || v <= 0) return v;
+    return v * (1 + towerLearned("relics", r.id));
+  }
+  function relicValueBase(r) {
     if (!r) return 1;
     const id = r.id;
     const team = (state.team || []).filter(Boolean);
@@ -1865,7 +1910,7 @@
       try {
         const row = m => ({ name: m.name, level: m.level, types: m.types || [], hp: m.maxHp, hpFrac: m.maxHp ? Math.round(Math.max(0, m.currentHp) / m.maxHp * 100) / 100 : 1, baseStats: m.baseStats || null, item: m.heldItem?.name || m.heldItem?.id || null, move: (() => { try { const mv = getMoveForPokemon(m); return mv ? { name: mv.name, type: mv.type, power: mv.power, isSpecial: mv.isSpecial } : null; } catch (_) { return null; } })() });
         const entry = {
-          t: new Date().toISOString(), map: state.currentMap, node: state.currentNode?.type,
+          t: new Date().toISOString(), run: state.runSeed, map: state.currentMap, node: state.currentNode?.type,
           label: typeof rest[3] === "string" ? rest[3] : "", boss: !!rest[0],
           enemy: (enemyTeam || []).map(row), mine: (state.team || []).map(row), result: "pending",
           order: lastArrange && lastArrange.nodeId === state.currentNode?.id ? lastArrange.text : "not checked"
@@ -2454,7 +2499,7 @@
         return halt(`reached ${badges} badge(s)`, "good");
       }
 
-      if (screen === "win-screen") { if (towerRun) logDecision("tower-end", [], "won", { at: lastTowerTag?.at, relics: lastTowerTag?.relics, team: lastTeam }); return halt("run won"); }
+      if (screen === "win-screen") { if (towerRun) logDecision("tower-end", [], "won", { bosses: towerLearnRecord(), at: lastTowerTag?.at, relics: lastTowerTag?.relics, team: lastTeam }); return halt("run won"); }
       if (hasState && isTower()) towerRun = true;
       else if (hasState && screen === "map-screen") towerRun = false;
       if (hasState && towerHardcore()) return halt("this is a Hardcore tower run - the bot only plays Normal tower runs");
@@ -2462,10 +2507,11 @@
       if (screen === "gameover-screen" && towerRun) {
         towerRun = false;
         const f = (window.__pokelikeBotFights || []).slice(-1)[0];
-        logDecision("tower-end", [], "lost", { at: lastTowerTag?.at, relics: lastTowerTag?.relics, traits: lastTowerTag?.traits, team: lastTeam, lastFight: f ? `${f.node}${f.label ? ":" + f.label : ""} ${f.result}` : null });
+        const prog = towerLearnRecord();
+        logDecision("tower-end", [], "lost", { bosses: prog, at: lastTowerTag?.at, relics: lastTowerTag?.relics, traits: lastTowerTag?.traits, team: lastTeam, lastFight: f ? `${f.node}${f.label ? ":" + f.label : ""} ${f.result}` : null });
         return halt("tower run over - start the next one and turn the bot back on");
       }
-      if (hasState && isTower()) { lastTowerTag = towerTag(); lastTeam = (state.team || []).map(m => `${m.name} L${m.level}${m.heldItem ? " @" + (m.heldItem.name || m.heldItem.id) : ""}`); }
+      if (hasState && isTower()) { try { towerLearnTrack(); } catch (_) {} lastTowerTag = towerTag(); lastTeam = (state.team || []).map(m => `${m.name} L${m.level}${m.heldItem ? " @" + (m.heldItem.name || m.heldItem.id) : ""}`); }
       if (screen === "title-screen" || screen === "trainer-screen") {
         if (localStorage.getItem(AUTO_KEY) === "0") { note = "waiting for you to start a run"; return badge(`Bot on - ${note}`); }
         if (defeats >= OPTIONS.maxAutoRuns) return halt(`${defeats} runs in a row ended before reaching the map, stopping`);
@@ -2688,6 +2734,8 @@
       routes() { try { return JSON.parse(localStorage.getItem(ROUTES_KEY) || "[]"); } catch (_) { return []; } },
       clearRoutes() { localStorage.removeItem(ROUTES_KEY); },
       clearFights() { window.__pokelikeBotFights = []; localStorage.removeItem(FIGHTS_KEY); localStorage.removeItem(DECISIONS_KEY); },
+      towerLearned() { const d = towerLearn(); return { runs: d.runs, avgBosses: d.runs ? +(d.prog / d.runs).toFixed(2) : 0, relics: Object.fromEntries(Object.keys(d.relics).map(k => [k, +towerLearned("relics", k).toFixed(2)])), traits: Object.fromEntries(Object.keys(d.traits).map(k => [k, +towerLearned("traits", k).toFixed(2)])) }; },
+      resetTowerLearn() { localStorage.removeItem(TOWER_LEARN_KEY); },
       decisions() { try { return JSON.parse(localStorage.getItem(DECISIONS_KEY) || "[]"); } catch (_) { return []; } },
       brain() { return window.__pokelikeBrain?.summary(); },
       resetBrain() { window.__pokelikeBrain?.reset(); },
