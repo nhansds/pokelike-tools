@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = "0.4.4";
+  const VERSION = "0.4.5";
   const OPTIONS = {
     tickMs: 500,
     stuckMs: 25000,
@@ -1834,6 +1834,15 @@
   const TRADE_MARGIN = 0.4;      // only trade for a clear upgrade: a random Pokemon is a gamble
   const cap = t => t.charAt(0).toUpperCase() + t.slice(1).toLowerCase();
   // The three cards on the catch screen: name, level, types (+ species data from the Pokedex).
+  // A shiny (or aurora) offer: the card or its sprite is marked shiny. Always worth catching: it fills the
+  // shiny collection (shiny tower starters), and in the tower shinies count extra for traits.
+  const SHINY_BONUS = 3;
+  function cardIsShiny(el) {
+    const re = /shiny|aurora/i;
+    if (re.test(el.className && el.className.baseVal != null ? el.className.baseVal : el.className)) return true;
+    if (el.querySelector("[class*='shiny' i], [class*='aurora' i], img[src*='shiny' i], img[src*='aurora' i], [title*='shiny' i], [alt*='shiny' i]")) return true;
+    return /[★✦✨]/.test(norm(el.querySelector(".poke-name")?.innerText || ""));
+  }
   function catchCards() {
     const root = document.getElementById("catch-screen");
     return [...(root?.querySelectorAll(".poke-card") || [])].filter(visible).map(el => {
@@ -1845,7 +1854,8 @@
       if (!typeRow && types.length > 2) types = types.slice(0, 2);
       const dex = dexEntry(name);
       if (!types.length && dex) types = dex.types || [];
-      return { el, name, level, types, bst: dex ? finalBst(dex.id) : 450, carry: carryScore(dex), traitInfo: isTower() ? cardTraitInfo(el) : null };
+      const shiny = cardIsShiny(el);
+      return { el, name: name.replace(/[★✦✨]/g, "").trim(), level, types, shiny, bst: dex ? finalBst(dex.id) : 450, carry: carryScore(dex), traitInfo: isTower() ? cardTraitInfo(el) : null };
     }).filter(c => c.name && c.types.length);
   }
 
@@ -2405,7 +2415,7 @@
       const best = scored.reduce((a, x) => (x.v > a.v ? x : a), scored[0]);
       const total = Object.values(rerollCount).reduce((a, n) => a + n, 0);
       if (total >= REROLL_MAX_PER_NODE) return null;
-      const pick = scored.filter(x => x !== best && (rerollCount[x.i] || 0) < REROLL_MAX_PER_CARD)
+      const pick = scored.filter(x => x !== best && !x.c.shiny && (rerollCount[x.i] || 0) < REROLL_MAX_PER_CARD)
         .sort((a, b) => a.v - b.v).find(x => cardRerollBtn(x.c.el));
       if (!pick) return null;
       rerollCount[pick.i] = (rerollCount[pick.i] || 0) + 1;
@@ -2432,13 +2442,13 @@
         const team6 = state.team || [];
         const { gyms, next } = gymsAndNext();
         const rows = tradeTeamRows();
-        const gainOf = c => Math.max(...team6.map((m, i) => b.scoreCatch(c, rows.filter((_, k) => k !== i), gyms, next, typeMult).score + towerTraitBonus(c.types, c.traitInfo) - REPLACE_PER_LEVEL * Math.max(0, (m.level || 5) - c.level) - keepValue(i)));
+        const gainOf = c => Math.max(...team6.map((m, i) => b.scoreCatch(c, rows.filter((_, k) => k !== i), gyms, next, typeMult).score + towerTraitBonus(c.types, c.traitInfo) + (c.shiny ? SHINY_BONUS : 0) - REPLACE_PER_LEVEL * Math.max(0, (m.level || 5) - c.level) - keepValue(i)));
         const rr = tryReroll(cards, gainOf);
         if (rr) return rr;
         let best = null;
         for (const c of cards) for (let i = 0; i < team6.length; i++) {
           const rest = rows.filter((_, k) => k !== i);
-          const v = b.scoreCatch(c, rest, gyms, next, typeMult).score + towerTraitBonus(c.types, c.traitInfo) - REPLACE_PER_LEVEL * Math.max(0, (team6[i].level || 5) - c.level);
+          const v = b.scoreCatch(c, rest, gyms, next, typeMult).score + towerTraitBonus(c.types, c.traitInfo) + (c.shiny ? SHINY_BONUS : 0) - REPLACE_PER_LEVEL * Math.max(0, (team6[i].level || 5) - c.level);
           const gain = v - keepValue(i);
           if (!best || gain > best.gain) best = { c, i, v, gain };
         }
@@ -2456,14 +2466,14 @@
       const team = (state.team || []).filter(Boolean).map(m => ({ name: m.name, types: m.types || [], level: m.level, bst: finalBst(m.speciesId) }));
       const gyms = gymList().concat(eliteList()); // the Elite Four and the Champion count as later "gyms"
       const next = Math.min(gymStart(), Math.max(gyms.length - 1, 0));
-      const scoreOf = c => b.scoreCatch(c, team, gyms, next, typeMult).score + towerTraitBonus(c.types, c.traitInfo);
+      const scoreOf = c => b.scoreCatch(c, team, gyms, next, typeMult).score + towerTraitBonus(c.types, c.traitInfo) + (c.shiny ? SHINY_BONUS : 0);
       const rr = tryReroll(cards, scoreOf);
       if (rr) return rr;
-      const ranked = cards.map(c => { const r = b.scoreCatch(c, team, gyms, next, typeMult); const tb = towerTraitBonus(c.types, c.traitInfo); return { c, r: { ...r, score: r.score + tb, traits: tb } }; }).sort((x, y) => y.r.score - x.r.score);
+      const ranked = cards.map(c => { const r = b.scoreCatch(c, team, gyms, next, typeMult); const tb = towerTraitBonus(c.types, c.traitInfo); return { c, r: { ...r, score: r.score + tb + (c.shiny ? SHINY_BONUS : 0), traits: tb } }; }).sort((x, y) => y.r.score - x.r.score);
       console.log(`[Pokelike Bot] catch (next gym: ${gyms[next]?.type || "?"}) -> ` + ranked.map(({ c, r }) =>
-        `${c.name} [${c.types.join("/")}] ${r.score.toFixed(2)} (carry ${(r.carry || 0).toFixed(2)}, potential ${r.potential.toFixed(2)}, coverage ${r.coverage.toFixed(2)}, defense ${r.defense.toFixed(2)}, learned ${r.learned.toFixed(2)}${r.traits ? `, traits ${r.traits.toFixed(2)}` : ""}${c.traitInfo ? ` [${c.traitInfo.map(x => `${x.type} ${x.have}/${x.next}${x.isNew ? " NEW T" + x.tier : ""}`).join(", ")}]` : ""})`).join(" | ") + ` => ${ranked[0].c.name}`);
+        `${c.name}${c.shiny ? " SHINY" : ""} [${c.types.join("/")}] ${r.score.toFixed(2)} (carry ${(r.carry || 0).toFixed(2)}, potential ${r.potential.toFixed(2)}, coverage ${r.coverage.toFixed(2)}, defense ${r.defense.toFixed(2)}, learned ${r.learned.toFixed(2)}${r.traits ? `, traits ${r.traits.toFixed(2)}` : ""}${c.traitInfo ? ` [${c.traitInfo.map(x => `${x.type} ${x.have}/${x.next}${x.isNew ? " NEW T" + x.tier : ""}`).join(", ")}]` : ""})`).join(" | ") + ` => ${ranked[0].c.name}`);
       const best = ranked[0];
-      logDecision("catch", ranked.map(({ c, r }) => ({ n: `${c.name} L${c.level}${r.traits ? " t" + r.traits.toFixed(2) : ""}`, v: r.score })), best.c.name, { rerolls: Object.values(rerollCount).reduce((a, n) => a + n, 0) });
+      logDecision("catch", ranked.map(({ c, r }) => ({ n: `${c.name}${c.shiny ? "*" : ""} L${c.level}${r.traits ? " t" + r.traits.toFixed(2) : ""}`, v: r.score })), best.c.name, { rerolls: Object.values(rerollCount).reduce((a, n) => a + n, 0) });
       caughtAt = Date.now(); lastActionAt = Date.now();
       clickEl(best.c.el);
       b.recordCatch(best.c.name, best.c.types);

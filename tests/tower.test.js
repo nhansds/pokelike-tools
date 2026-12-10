@@ -247,4 +247,17 @@ test("Tower restart: from the tower menu it clicks Normal, the Kanto stage, then
     && r.indexOf("KANTO") < r.indexOf("btn-endless-run"), JSON.stringify(r));
 });
 
+test("Shiny: a shiny catch card is read as shiny (class, sprite or star) and a plain one is not", async (page, check) => {
+  const r = await page.evaluate(() => {
+    const mk = html => { const d = document.createElement("div"); d.className = "poke-card"; d.innerHTML = html; document.body.appendChild(d); return d; };
+    return [
+      __t.cardIsShiny(mk(`<img class="poke-sprite" src="img/sprites/pokemon/shiny/16.png"><div class="poke-name">Pidgey</div>`)),
+      __t.cardIsShiny(mk(`<div class="poke-name">Pidgey ★</div>`)),
+      __t.cardIsShiny(mk(`<span class="shiny-badge"></span><div class="poke-name">Pidgey</div>`)),
+      __t.cardIsShiny(mk(`<img src="img/sprites/pokemon/16.png"><div class="poke-name">Pidgey</div>`)),
+    ];
+  });
+  check(r.join(",") === "true,true,true,false", r.join(","));
+});
+
 run();
