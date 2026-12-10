@@ -104,6 +104,8 @@ On pokelike.xyz, `__pokelikeBot.<command>()`:
 | `towerLearned()`, `resetTowerLearn()` | What tower mode learned; forget it. |
 | `towerSnapshot()` | The tower run in progress (carry, passives, relics, team). |
 | `relicGaps()` | Tower relics the bot has no score for yet. |
+| `starters()` | Ranks your tower starters as carries (open the tower starter screen first). |
+| `dumpBattleCode()` | Downloads the game's battle code (damage, passives, relics, items) as a readable file, to work out its exact maths. Read-only. |
 
 ## Files
 

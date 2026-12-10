@@ -324,6 +324,24 @@ test("Boss passives: six Electric foes get Electric level 3 and hit harder; Stee
   check(r.t.Electric === 3 && r.off > 1.5 && r.none.off === 1 && r.none.def === 1 && r.x.def > 1.4 && r.x.foeOff < 1 && r.x.hp === 1.5 && r.x.spd > 1 && r.x.foeSpd < 1, JSON.stringify(r));
 });
 
+test("dumpBattleCode: saves battle functions with obfuscated text lookups resolved, plus the constants they use", async (page, check) => {
+  const r = await page.evaluate(async () => {
+    const sc = document.createElement("script");
+    sc.textContent = `function vbQ(n){const t=['speciesId','level','power'];return t[n-0x1f4];}
+      const DMG_TABLE_X = { mult: 2 };
+      function calcDamageFake(p){const q=vbQ,w=q(0x1f6);return p[q(0x1f4)]*p[q(0x1f5)]*DMG_TABLE_X.mult*w.length;}
+      function renderBattleHud(){return 1;}`;
+    document.head.appendChild(sc);
+    let text = "";
+    const orig = URL.createObjectURL; URL.createObjectURL = b => { b.text().then(t => { text = t; }); return "blob:x"; };
+    const res = window.__pokelikeBot.dumpBattleCode();
+    await new Promise(r => setTimeout(r, 200));
+    URL.createObjectURL = orig;
+    return { res, has: text.includes('p.speciesId*p.level') && text.includes('w="power"'), konst: text.includes("const DMG_TABLE_X = {"), ui: text.includes("renderBattleHud"), vbq: text.includes("===== vbQ") };
+  });
+  check(r.has && r.konst && !r.ui && r.res.decoders >= 1, JSON.stringify(r));
+});
+
 test("Snowball: stacking boosts (Power Herb, Wise Glasses) rank with Power Bracer; Sun Stone grows with boost sources", async (page, check) => {
   await tower(page);
   const r = await page.evaluate(() => {

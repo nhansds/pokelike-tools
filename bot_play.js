@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = "0.5.25";
+  const VERSION = "0.5.26";
   const OPTIONS = {
     tickMs: 500,
     stuckMs: 25000,
@@ -3309,6 +3309,84 @@
         try { navigator.clipboard.writeText(text); } catch (_) {}
         console.log(text);
         return rows;
+      },
+      // Read-only: saves the game's battle code (damage, stats, passives, relics, items, statuses...) as a file,
+      // with the obfuscated text lookups (vbW(0x41d2) -> "speciesId") resolved, plus the constant tables those
+      // functions use. Nothing is called except the game's own text-lookup functions. Send the file to Claude.
+      //   __pokelikeBot.dumpBattleCode()            battle-related functions
+      //   __pokelikeBot.dumpBattleCode(["fnName"])  also these names
+      dumpBattleCode(extra = []) {
+        const WANT = /battle|damage|calc|stat|stage|trait|passive|relic|poison|status|crit|heal|held|item|move|attack|turn|fight|burn|freez|paraly|sleep|flinch|execute|faint|speed|level|exp|endless|tower|buff|nerf|boss|trainer|mega|weather|splash|drain|recoil|dodge|effect|hit|tier|shiny|berry|gem|plate|memory|tera|zmove|ability|accuracy|miss|priority|switch|ko\b|onKo|team|enemy|foe|power|tm|tutor/i;
+        const UI = /^(render|draw|show|hide|update.*(ui|hud|screen|display)|anim|play(sound|music|sfx)|sfx|toast|tooltip|open.*modal|close.*modal|build.*html|.*html$)/i;
+        const look = name => {
+          try { return new Function(`return typeof ${name} !== "undefined" ? ${name} : undefined`)(); } catch (_) { return window[name]; }
+        };
+        const decoders = {};
+        const decoderOf = name => {
+          if (name in decoders) return decoders[name];
+          let f = null;
+          try {
+            const g = look(name);
+            const src = typeof g === "function" ? Function.prototype.toString.call(g) : "";
+            // Obfuscator text lookups are short and work on hex offsets; anything touching game state is skipped.
+            if (src && src.length < 2000 && /0x[0-9a-f]+/i.test(src) && !/state|document|localStorage|window|fetch/.test(src)) {
+              const probe = g(0x1f4);
+              if (typeof probe === "string") f = g;
+            }
+          } catch (_) {}
+          return (decoders[name] = f);
+        };
+        const deob = src => {
+          const alias = {};
+          const take = (m, a, b) => { alias[a] = b; return m; };
+          src.replace(/\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*([A-Za-z_$][\w$]*)\s*(?=[,;])/g, take);
+          src.replace(/,\s*([A-Za-z_$][\w$]*)\s*=\s*([A-Za-z_$][\w$]*)\s*(?=[,;])/g, take);
+          const fnFor = n => { let k = n; for (let i = 0; i < 5 && alias[k]; i++) k = alias[k]; return decoderOf(k); };
+          return src.replace(/\b([A-Za-z_$][\w$]*)\(\s*(0x[0-9a-f]+|\d+)\s*(?:,\s*(['"])([^'"]*)\3\s*)?\)/gi, (m, n, num, q, key) => {
+            const f = fnFor(n);
+            if (!f) return m;
+            try { const v = key != null ? f(Number(num), key) : f(Number(num)); return typeof v === "string" ? JSON.stringify(v) : m; } catch (_) { return m; }
+          }).replace(/\[\s*"([A-Za-z_$][\w$]*)"\s*\]/g, ".$1");
+        };
+        const isNative = f => /\[native code\]/.test(Function.prototype.toString.call(f));
+        const names = new Set(extra);
+        for (const k of Object.getOwnPropertyNames(window)) {
+          if (/^__pokelike|^webkit|^on[a-z]/.test(k) || UI.test(k) || !WANT.test(k)) continue;
+          let v; try { v = window[k]; } catch (_) { continue; }
+          if (typeof v === "function" && !isNative(v)) names.add(k);
+        }
+        const out = [`// Pokelike battle code, dumped by Pokelike bot v${VERSION} on ${new Date().toISOString()}`,
+          `// ${location.host}. Obfuscated text lookups resolved where possible. Read-only dump, for working out the game's maths.`];
+        const consts = new Set(), done = [];
+        for (const n of [...names].sort()) {
+          const f = look(n);
+          if (typeof f !== "function" || isNative(f)) continue;
+          let src; try { src = deob(Function.prototype.toString.call(f)); } catch (_) { continue; }
+          out.push(`\n// ===== ${n}\n${src}`);
+          done.push(n);
+          for (const c of src.match(/\b[A-Z][A-Z0-9_]{3,}\b/g) || []) consts.add(c);
+        }
+        const cfun = (k, v) => (typeof v === "function" ? deob(Function.prototype.toString.call(v)) : v);
+        let nConst = 0;
+        for (const c of [...consts].sort()) {
+          const v = look(c);
+          if (v == null || typeof v === "function") continue;
+          let json; try { json = JSON.stringify(v, cfun, 1); } catch (_) { continue; }
+          if (!json || json.length > 400000) continue;
+          out.push(`\n// ===== const ${c}\nconst ${c} = ${json};`);
+          nConst++;
+        }
+        const text = out.join("\n");
+        const resolved = Object.values(decoders).filter(Boolean).length;
+        try {
+          const a = document.createElement("a");
+          a.href = URL.createObjectURL(new Blob([text], { type: "text/javascript" }));
+          a.download = `pokelike-battle-code-${new Date().toISOString().slice(0, 10)}.js`;
+          document.body.appendChild(a); a.click(); a.remove();
+          setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+        } catch (e) { console.warn("[Pokelike Bot] download failed, use the returned text", e); }
+        console.log(`[Pokelike Bot] battle code: ${done.length} functions, ${nConst} constant tables, ${Math.round(text.length / 1024)} KB, text lookups ${resolved ? "resolved (" + resolved + " lookup function" + (resolved > 1 ? "s" : "") + ")" : "NOT resolved"}. Downloaded - send the file to Claude.`);
+        return { functions: done.length, constants: nConst, kb: Math.round(text.length / 1024), decoders: resolved };
       },
       towerSnapshot() {
         if (typeof state !== "object" || !state || !isTower()) return null;
