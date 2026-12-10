@@ -886,7 +886,9 @@
   // fainted, at an estimated 88%), so their loss chance is counted ~2.5x. A strong, healthy team still takes
   // them: a win adds the legendary to the team (see planRoute).
   const LEGENDARY_POW = 2.5;
-  const SILVER_GOAL = 0.25; // worth a quarter of a badge, on top of what his levels and heal already add
+  // Getting through Silver is worth 0.6 of a badge on top of his levels and heal: runs that miss him fall
+  // behind on levels for every gym after. With this the bot fights him whenever it wins about 60%+ of the time.
+  const SILVER_GOAL = 0.6;
   // Cap on a fight's win chance from the simulation. With real foe stats (gyms, trainers' species, Silver)
   // the simulation is trusted fully. With guessed stats (wild Pokemon) it only vetoes: when it says we lose,
   // e.g. a lone Pokemon at 8% HP, the fight is no longer "safe" whatever the averaged model says.
