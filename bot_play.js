@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = "0.4.5";
+  const VERSION = "0.4.6";
   const OPTIONS = {
     tickMs: 500,
     stuckMs: 25000,
@@ -1836,7 +1836,13 @@
   // The three cards on the catch screen: name, level, types (+ species data from the Pokedex).
   // A shiny (or aurora) offer: the card or its sprite is marked shiny. Always worth catching: it fills the
   // shiny collection (shiny tower starters), and in the tower shinies count extra for traits.
-  const SHINY_BONUS = 3;
+  // A shiny has no stat advantage (createInstance only changes the sprite), so the bonus is small: the
+  // collection and run score. In the tower, Shiny Power / Shiny Guard make each shiny worth more.
+  function shinyBonus() {
+    let v = 1;
+    try { if (isTower()) for (const p of state.passives || []) if (p && (p.id === "shiny_dmg" || p.id === "shiny_def")) v += 1; } catch (_) {}
+    return v;
+  }
   function cardIsShiny(el) {
     const re = /shiny|aurora/i;
     if (re.test(el.className && el.className.baseVal != null ? el.className.baseVal : el.className)) return true;
@@ -2442,13 +2448,13 @@
         const team6 = state.team || [];
         const { gyms, next } = gymsAndNext();
         const rows = tradeTeamRows();
-        const gainOf = c => Math.max(...team6.map((m, i) => b.scoreCatch(c, rows.filter((_, k) => k !== i), gyms, next, typeMult).score + towerTraitBonus(c.types, c.traitInfo) + (c.shiny ? SHINY_BONUS : 0) - REPLACE_PER_LEVEL * Math.max(0, (m.level || 5) - c.level) - keepValue(i)));
+        const gainOf = c => Math.max(...team6.map((m, i) => b.scoreCatch(c, rows.filter((_, k) => k !== i), gyms, next, typeMult).score + towerTraitBonus(c.types, c.traitInfo) + (c.shiny ? shinyBonus() : 0) - REPLACE_PER_LEVEL * Math.max(0, (m.level || 5) - c.level) - keepValue(i)));
         const rr = tryReroll(cards, gainOf);
         if (rr) return rr;
         let best = null;
         for (const c of cards) for (let i = 0; i < team6.length; i++) {
           const rest = rows.filter((_, k) => k !== i);
-          const v = b.scoreCatch(c, rest, gyms, next, typeMult).score + towerTraitBonus(c.types, c.traitInfo) + (c.shiny ? SHINY_BONUS : 0) - REPLACE_PER_LEVEL * Math.max(0, (team6[i].level || 5) - c.level);
+          const v = b.scoreCatch(c, rest, gyms, next, typeMult).score + towerTraitBonus(c.types, c.traitInfo) + (c.shiny ? shinyBonus() : 0) - REPLACE_PER_LEVEL * Math.max(0, (team6[i].level || 5) - c.level);
           const gain = v - keepValue(i);
           if (!best || gain > best.gain) best = { c, i, v, gain };
         }
@@ -2466,10 +2472,10 @@
       const team = (state.team || []).filter(Boolean).map(m => ({ name: m.name, types: m.types || [], level: m.level, bst: finalBst(m.speciesId) }));
       const gyms = gymList().concat(eliteList()); // the Elite Four and the Champion count as later "gyms"
       const next = Math.min(gymStart(), Math.max(gyms.length - 1, 0));
-      const scoreOf = c => b.scoreCatch(c, team, gyms, next, typeMult).score + towerTraitBonus(c.types, c.traitInfo) + (c.shiny ? SHINY_BONUS : 0);
+      const scoreOf = c => b.scoreCatch(c, team, gyms, next, typeMult).score + towerTraitBonus(c.types, c.traitInfo) + (c.shiny ? shinyBonus() : 0);
       const rr = tryReroll(cards, scoreOf);
       if (rr) return rr;
-      const ranked = cards.map(c => { const r = b.scoreCatch(c, team, gyms, next, typeMult); const tb = towerTraitBonus(c.types, c.traitInfo); return { c, r: { ...r, score: r.score + tb + (c.shiny ? SHINY_BONUS : 0), traits: tb } }; }).sort((x, y) => y.r.score - x.r.score);
+      const ranked = cards.map(c => { const r = b.scoreCatch(c, team, gyms, next, typeMult); const tb = towerTraitBonus(c.types, c.traitInfo); return { c, r: { ...r, score: r.score + tb + (c.shiny ? shinyBonus() : 0), traits: tb } }; }).sort((x, y) => y.r.score - x.r.score);
       console.log(`[Pokelike Bot] catch (next gym: ${gyms[next]?.type || "?"}) -> ` + ranked.map(({ c, r }) =>
         `${c.name}${c.shiny ? " SHINY" : ""} [${c.types.join("/")}] ${r.score.toFixed(2)} (carry ${(r.carry || 0).toFixed(2)}, potential ${r.potential.toFixed(2)}, coverage ${r.coverage.toFixed(2)}, defense ${r.defense.toFixed(2)}, learned ${r.learned.toFixed(2)}${r.traits ? `, traits ${r.traits.toFixed(2)}` : ""}${c.traitInfo ? ` [${c.traitInfo.map(x => `${x.type} ${x.have}/${x.next}${x.isNew ? " NEW T" + x.tier : ""}`).join(", ")}]` : ""})`).join(" | ") + ` => ${ranked[0].c.name}`);
       const best = ranked[0];
