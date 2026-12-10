@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = "0.5.16";
+  const VERSION = "0.5.17";
   const OPTIONS = {
     tickMs: 500,
     stuckMs: 25000,
@@ -1532,7 +1532,8 @@
   //   Flying    +1 Speed stage for the party (only for a slow carry, see traitFit)
   //   Dark      +25% crit chance per tier
   //   Grass     heal 15% of damage dealt per tier
-  //   Poison    +1 poison stack per hit per tier, 5% max HP a turn      % damage: good vs tanky bosses
+  //   Poison    +1 poison stack per hit per tier, 5% max HP a turn      builds slowly (5/15/30% over 3 turns) and stays
+  //             on the enemy hit: little when the carry KOs in 1-2 hits, good vs long boss fights and with Electric
   //   Fairy     enemy -1 ATK/SpATK stage per tier at fight start
   //   Steel     -15% damage taken per tier (90% at 6)
   //   Ghost     execute below 15% HP a tier (50% + heal from 4)
@@ -1543,7 +1544,7 @@
   //   Rock      33/67/100%: +1/+2/+3 DEF & SpDEF after attacking
   //   Fighting  survivors +ATK when one of ours faints: the carry leads, so it rarely fires
   const TRAIT_W = { Bug: 1.7, Dragon: 1.6, Fire: 1.4, Electric: 1.4, Water: 1.35, Flying: 1.3, Dark: 1.3, Grass: 1.2,
-    Poison: 1.15, Fairy: 1.1, Steel: 1.1, Ghost: 1, Psychic: 1, Normal: 1, Ice: 0.9, Ground: 0.9, Rock: 0.8, Fighting: 0.4 };
+    Fairy: 1.1, Steel: 1.1, Poison: 1, Ghost: 1, Psychic: 1, Normal: 1, Ice: 0.9, Ground: 0.9, Rock: 0.8, Fighting: 0.4 };
   // Owned relics that only work once a trait is active (Flame Plate needs the Fire trait; Flying Gem, Swift Wing
   // and Flyinium Z need Speed boosts, which the Flying trait gives).
   function relicsWaitingOn(type) {
@@ -1569,15 +1570,16 @@
   // starter). Traits work for the whole party, not only Pokemon of that type, so what matters is the carry's needs:
   //   Flying (+Speed stages for us) and Ground (-Speed for them) help a slow carry and do little for a fast one
   //     (Aerodactyl at 130 Speed already moves first) - relics that need Speed boosts still add their own bonus.
-  //   Fire, Dragon, Electric, Dark, Ghost, Grass, Ice, Water, Poison, Psychic make the carry hit harder, heal it or
-  //     trigger on its hits: more for a carry.
-  const OFFENSE_TRAITS = new Set(["Fire", "Dragon", "Electric", "Dark", "Ghost", "Grass", "Ice", "Water", "Poison", "Psychic"]);
+  //   Fire, Dragon, Electric, Dark, Ghost, Grass, Ice, Water, Psychic make the carry hit harder, heal it or
+  //     trigger on its hits: more for a carry. Poison only counts as one with Electric (extra hits add stacks faster).
+  const OFFENSE_TRAITS = new Set(["Fire", "Dragon", "Electric", "Dark", "Ghost", "Grass", "Ice", "Water", "Psychic"]);
   function traitFit(type) {
     const carry = towerCarry();
     const bs = carry && (carry.baseStats || statsOf(carry.speciesId));
     if (!bs) return 1;
     if (type === "Flying" || type === "Ground") return Math.max(0.25, Math.min(1.3, (115 - (bs.speed || 70)) / 45));
     if (OFFENSE_TRAITS.has(type)) return 1.2;
+    if (type === "Poison") return (teamTraitTiers().Electric || 0) >= 1 ? 1.2 : 1;
     return 1;
   }
   function traitW(type) {
