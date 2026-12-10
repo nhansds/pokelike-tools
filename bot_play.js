@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = "0.4.3";
+  const VERSION = "0.4.4";
   const OPTIONS = {
     tickMs: 500,
     stuckMs: 25000,
@@ -1309,11 +1309,17 @@
   const isTower = () => !!(state && state.isEndlessMode);
   // The region's three bosses are known from the start (endlessState.currentRegion.trainers): name, type,
   // level, move tier and species. Map k of the region ends with boss k.
+  function commonType(ids) {
+    const n = {};
+    for (const id of ids || []) for (const t of dexById(id)?.types || []) n[t] = (n[t] || 0) + 1;
+    const top = Object.entries(n).sort((a, b) => b[1] - a[1])[0];
+    return top && top[1] >= 2 ? top[0] : null; // a mixed team has no one type
+  }
   function towerBosses() {
     try {
       if (!isTower() || typeof endlessState === "undefined" || !endlessState || !endlessState.currentRegion) return [];
       return (endlessState.currentRegion.trainers || []).map(tr => ({
-        name: tr.archetype?.name || "boss", type: tr.archetype?.type || null, moveTier: tr.moveTier || 1, tower: true,
+        name: tr.archetype?.name || "boss", type: tr.archetype?.type || commonType(tr.speciesIds), moveTier: tr.moveTier || 1, tower: true,
         team: (tr.speciesIds || []).map((id, i) => {
           const d = dexById(id);
           return { speciesId: id, name: d?.name, types: d?.types || [], baseStats: d?.baseStats || null, level: Math.max(1, (tr.level || 1) + ((tr.levelOffsets || [])[i] || 0)), moveTier: tr.moveTier || 1 };
@@ -1629,6 +1635,9 @@
     if (!d.cur || d.cur.seed !== state.runSeed) d.cur = { seed: state.runSeed, relics: [], traits: {}, done: false };
     for (const p of state.passives || []) if (p?.id && !d.cur.relics.includes(p.id)) d.cur.relics.push(p.id);
     for (const [k, v] of Object.entries(teamTraitTiers())) if (v > (d.cur.traits[k] || 0)) d.cur.traits[k] = v;
+    // The game's own count of tower maps cleared = bosses beaten (boss fight results can go unreported).
+    const cleared = Number(state.endlessMapsCleared) || 0;
+    if (cleared > (d.cur.cleared || 0)) d.cur.cleared = cleared;
     const sig = JSON.stringify(d.cur);
     if (sig !== towerLearnSig) { towerLearnSig = sig; towerLearnSave(d); }
   }
@@ -1637,7 +1646,8 @@
     const d = towerLearn();
     if (!d.cur || d.cur.done) return null;
     const seed = d.cur.seed;
-    const prog = (window.__pokelikeBotFights || loadFights()).filter(f => f.run === seed && f.tower && f.boss && f.result === "win").length;
+    const wins = (window.__pokelikeBotFights || loadFights()).filter(f => f.run === seed && f.tower && f.boss && f.result === "win").length;
+    const prog = Math.max(wins, d.cur.cleared || 0);
     d.runs++; d.prog += prog;
     for (const id of d.cur.relics) { const s = d.relics[id] || (d.relics[id] = { n: 0, prog: 0 }); s.n++; s.prog += prog; }
     for (const [k, v] of Object.entries(d.cur.traits)) if (v >= 1) { const s = d.traits[k] || (d.traits[k] = { n: 0, prog: 0 }); s.n++; s.prog += prog; }
@@ -1967,6 +1977,11 @@
         };
         const tt = towerTag();
         if (tt) {
+          // Tower boss wins don't always report back (the game moves on to the next map itself): a boss fight
+          // still pending when the next fight of the same run starts was won.
+          for (const f of window.__pokelikeBotFights || []) if (f.run === state.runSeed && f.tower && f.boss && f.result === "pending" && f !== entry) {
+            f.result = "win"; f.mineAfter = f.mineAfter || ["(won - the next map started)"];
+          }
           entry.tower = tt;
           if (entry.boss) {
             entry.label = entry.label || nextGym()?.name || "boss";
@@ -2564,6 +2579,17 @@
         return halt(`reached ${badges} badge(s)`, "good");
       }
 
+      if (screen === "endless-stage-complete") {
+        // A tower stage cleared: log it, then Play Again (the same stage) unless auto restart is off.
+        if (towerRun) { towerRun = false; logDecision("tower-end", [], "won", { bosses: towerLearnRecord(), at: lastTowerTag?.at, relics: lastTowerTag?.relics, traits: lastTowerTag?.traits, team: lastTeam }); }
+        if (localStorage.getItem(AUTO_KEY) === "0") return halt("tower stage cleared - auto restart is off");
+        if (Date.now() - lastActionAt < 1500) return;
+        const again = findButtonAnywhere(/play again/i);
+        if (again) { lastActionAt = Date.now(); clickEl(again); note = "tower stage cleared - Play Again"; }
+        else if (idleFor > 4000) return learn(screen);
+        else note = "tower stage cleared: looking for Play Again";
+        return badge(`Bot on (v${VERSION}) - ${note}`);
+      }
       if (screen === "win-screen") { if (towerRun) logDecision("tower-end", [], "won", { bosses: towerLearnRecord(), at: lastTowerTag?.at, relics: lastTowerTag?.relics, team: lastTeam }); return halt("run won"); }
       if (hasState && isTower()) towerRun = true;
       else if (hasState && screen === "map-screen") towerRun = false;
