@@ -183,4 +183,28 @@ test("Catch reroll: rerolls the weak cards (never the best), then catches the be
   check(r.log.length >= 2 && !!r.caught && r.log.every(x => !x.startsWith(r.caught)), JSON.stringify(r));
 });
 
+test("Trait weights: a Flying tier beats a Steel tier; a Flying tier is worth more when Flying Gem is waiting on it", async (page, check) => {
+  await tower(page);
+  const r = await page.evaluate(() => {
+    const carry = mon(65, 12, 1, 0); carry._isStarter = true; state.team = [carry, mon(16, 10, 1, 0), mon(81, 10, 1, 0)]; // Alakazam carry
+    const fly = [{ type: "Flying", have: 2, next: 4, tier: 1, isNew: true }], steel = [{ type: "Steel", have: 2, next: 4, tier: 1, isNew: true }];
+    const a = { fly: __t.towerTraitBonus(["Flying"], fly), steel: __t.towerTraitBonus(["Steel"], steel) };
+    state.passives = [{ id: "st_flying_gem" }]; a.flyGem = __t.towerTraitBonus(["Flying"], fly);
+    return a;
+  });
+  check(r.fly > r.steel && r.flyGem > r.fly, JSON.stringify(r));
+});
+
+test("Snowball: stacking boosts (Power Herb, Wise Glasses) rank with Power Bracer; Sun Stone grows with boost sources", async (page, check) => {
+  await tower(page);
+  const r = await page.evaluate(() => {
+    const carry = mon(142, 12, 1, 0); carry._isStarter = true; state.team = [carry]; state.passives = [];
+    const v = id => __t.relicValue({ id });
+    const a = { herb: v("onhit_ramp"), glasses: v("eot_atk"), shell: v("def_onhit_all"), sun0: v("st_sun_stone") };
+    state.passives = [{ id: "onhit_ramp" }, { id: "eot_atk" }, { id: "rand_boost" }]; a.sun3 = v("st_sun_stone");
+    return a;
+  });
+  check(r.herb >= 4 && r.glasses >= 4 && r.shell < 2 && r.sun3 > r.sun0 + 1, JSON.stringify(r));
+});
+
 run();

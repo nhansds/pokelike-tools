@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = "0.3.6";
+  const VERSION = "0.3.8";
   const OPTIONS = {
     tickMs: 500,
     stuckMs: 25000,
@@ -1432,24 +1432,40 @@
     if (!btn || btn.disabled || /disabled|used/i.test(btn.className) || !visible(btn) || Number(getComputedStyle(btn).opacity) < 0.6) return null;
     return btn;
   }
-  // Catch bonus in the tower: a type that reaches a new trait tier, a type the carry has (its traits grow
-  // stronger), and types our relics need. Uses the card's trait line when there is one, else counts types.
+  // What a trait tier is worth to a team built around one carry (from the game's trait descriptions):
+  // levels, attack, speed, crits, extra attacks and healing first; defense and "when one of ours faints" last.
+  // Snowballing traits rank highest: Bug (levels that stay for the whole run) and Dragon (+ATK on every KO, stacking).
+  const TRAIT_W = { Bug: 1.7, Dragon: 1.6, Fire: 1.4, Electric: 1.4, Flying: 1.3, Dark: 1.3, Grass: 1.2, Ghost: 1, Psychic: 1,
+    Ground: 0.9, Fairy: 0.9, Ice: 0.9, Water: 0.9, Steel: 0.7, Poison: 0.7, Normal: 0.7, Rock: 0.6, Fighting: 0.5 };
+  // Owned relics that only work once a trait is active (Flame Plate needs the Fire trait; Flying Gem, Swift Wing
+  // and Flyinium Z need Speed boosts, which the Flying trait gives).
+  function relicsWaitingOn(type) {
+    let n = 0;
+    for (const r of state.passives || []) {
+      const e = RELIC_TABLE[r.id];
+      if (e && e.trait === type) n++;
+      else if (type === "Flying" && ["st_flying_gem", "flying_stage_dmg", "z_flying"].includes(r.id)) n++;
+    }
+    return n;
+  }
+  // Catch bonus in the tower: a type that reaches a new trait tier (weighted by what that trait does, plus extra
+  // if one of our relics needs it), a type the carry has, and types our relics need. Uses the card's trait line
+  // when there is one, else counts types.
   function towerTraitBonus(types, info) {
     if (!isTower()) return 0;
     const carryTypes = towerCarry()?.types || [];
+    const teamTiers = teamTraitTiers();
     let v = 0;
+    const add = (type, isNew, progress) => {
+      const w = TRAIT_W[type] ?? 1;
+      if (isNew) v += 0.35 * w + ((teamTiers[type] || 0) < 1 ? 0.25 * relicsWaitingOn(type) : 0);
+      else if (progress) v += 0.1 * w;
+    };
     if (info && info.length) {
-      for (const x of info) {
-        if (x.isNew) v += 0.35;          // reaches a new tier
-        else if (x.have > 1) v += 0.1;   // adds to a trait we already have points in
-      }
+      for (const x of info) add(x.type, x.isNew, x.have > 1);
     } else {
       const c = teamTypeCounts(state.team);
-      for (const t of types || []) {
-        const n = c[t] || 0;
-        if ((n + 1) % 2 === 0) v += 0.35;
-        else if (n > 0) v += 0.1;
-      }
+      for (const t of types || []) { const n = c[t] || 0; add(t, (n + 1) % 2 === 0, n > 0); }
     }
     for (const t of types || []) if (carryTypes.includes(t)) v += 0.25;
     try {
@@ -1470,20 +1486,24 @@
   //   f: worked out from the team (Relic Statue, Prism Scale, ...).
   const RELIC_TABLE = {
     // raw damage / attack for everyone
-    power_bracer: { v: 4.5 }, execute_dmg: { v: 3.6 }, onhit_ramp: { v: 3.2 }, eot_atk: { v: 3.2 }, st_energy_root: { v: 2.8 },
-    rand_boost: { v: 2.8 }, half_twice: { v: 2.6 }, rand_start: { v: 2.6 }, booster_energy: { v: 2.6 }, st_sun_stone: { v: 2.6 },
-    ko_boost: { v: 2.4 }, stat_amp: { v: 2.2 }, st_power_weight: { v: 2 }, ko_maxhp: { v: 2 }, st_steel_memory: { v: 2.2 },
+    power_bracer: { v: 4.5 }, execute_dmg: { v: 3.6 }, st_energy_root: { v: 2.8 }, half_twice: { v: 2.6 }, booster_energy: { v: 2.6 },
+    st_power_weight: { v: 2 }, st_steel_memory: { v: 2.2 },
+    // snowball: boosts that keep stacking during a fight (or, for HP Up, for the whole run) rank highest
+    onhit_ramp: { v: 4 }, eot_atk: { v: 4 }, rand_boost: { v: 3.4 }, ko_boost: { v: 3 }, ko_maxhp: { v: 2.6 },
+    rand_start: { v: 3 }, // also raises the boost cap from +10 to +20
+    st_sun_stone: { v: 2.4, f: () => 2.4 + 0.4 * snowballCount() }, stat_amp: { v: 2.2, f: () => 2.2 + 0.4 * snowballCount() },
+    berry_juice: { v: 2, f: () => 2 + 0.4 * snowballCount() },
     st_relic_crown: { v: 3.2 }, nerf_punish: { v: 1.4 }, mirror_atk: { v: 1.2 }, z_ground: { v: 2.5, trait: "Ground" },
     // crits
-    crit_lifesteal: { v: 3.4 }, crit_overflow: { v: 3 }, crit_boost: { v: 3 }, crit_flinch: { v: 2.2 },
+    crit_lifesteal: { v: 3.4 }, crit_overflow: { v: 3 }, crit_boost: { v: 3.4 }, crit_flinch: { v: 2.2 },
     // healing
-    lifesteal: { v: 3.6 }, berry_juice: { v: 2 }, heal_stats: { v: 1.4 }, absorb_bulb: { v: 1.2 }, heal_boost: { v: 1.2 },
+    lifesteal: { v: 3.6 }, heal_stats: { v: 1.8 }, absorb_bulb: { v: 1.2 }, heal_boost: { v: 1.2 },
     // levels
     exp_share: { v: 4 }, post_combat_lvl: { v: 3 }, z_bug: { v: 2.5, trait: "Bug" }, st_bug_memory: { v: 2.5, trait: "Bug" },
     // speed (a fast carry hits first)
     lead_speed: { v: 2.4 }, speed_start: { v: 2.2 }, speed_diff: { v: 2.6, fast: true }, sof_double: { v: 1.8, f: () => startTraitTiers() >= 1 ? 2.4 : 0.8 },
-    flying_speed: { v: 3.2, t: "Flying", fast: true }, flying_stage_dmg: { v: 2.6, f: () => speedSources() ? 3 : 1.2 },
-    st_flying_gem: { v: 2.4, t: "Flying", f: () => speedSources() ? 3 : 1.4 }, st_flying_memory: { v: 3, t: "Flying", fast: true },
+    flying_speed: { v: 3.2, t: "Flying", fast: true }, flying_stage_dmg: { v: 2.6, f: () => speedSources() ? 3.4 : 1.2 },
+    st_flying_gem: { v: 2.4, t: "Flying", f: () => speedSources() ? 3.4 : 1.4 }, // no cap: grows with every Speed boost st_flying_memory: { v: 3, t: "Flying", fast: true },
     flying_dodge: { v: 2.6, t: "Flying", fast: true }, z_flying: { v: 2.2, t: "Flying", f: () => speedSources() ? 2.6 : 1 },
     st_charti_berry: { v: 1.4, t: "Flying" }, blunder_policy: { v: 1 },
     // survival
@@ -1494,6 +1514,7 @@
     st_relic_statue: { v: 3.5, t: "Rock", f: () => statueValue() }, st_rock_gem: { v: 0.8, t: "Rock" }, rock_legacy: { v: 0.8, trait: "Rock" },
     rock_overcap: { v: 0.6 }, rock_memory: { v: 0.6 },
     // Fire / Fighting / Normal / Steel / Dark / Dragon / Ground carries
+    z_dragon: { v: 2.4, trait: "Dragon" }, dragon_ko_speed: { v: 2, t: "Dragon" },
     fire_start_atk: { v: 2.8, trait: "Fire" }, fire_memory: { v: 2.2, trait: "Fire" }, st_fire_tera: { v: 2.2, trait: "Fire" }, z_fire: { v: 2, trait: "Fire" },
     fight_dmg: { v: 3.8, t: "Fighting" }, fight_second: { v: 2.2, t: "Fighting" }, fight_def: { v: 2, t: "Fighting" },
     normal_recoil: { v: 3.4, t: "Normal" }, normal_growhp: { v: 2.6, t: "Normal" }, normal_rest: { v: 2.2, t: "Normal" }, z_normal: { v: 2.4, t: "Normal" },
@@ -1506,6 +1527,16 @@
     st_big_nugget: { v: 0.2 }, iron_ball: { v: -5 },
     ec_boost_levels: { v: 6 }, ec_catch_level: { v: 2.2 } // tower run buffs: Power Surge (+10 levels now), Veteran Scout
   };
+  // Owned relics/traits that keep adding stat boosts in a fight; Sun Stone, Power Lens and Berry Juice scale with them.
+  function snowballCount() {
+    const ids = new Set((state.passives || []).map(p => p.id));
+    let n = ["onhit_ramp", "eot_atk", "rand_boost", "ko_boost", "crit_boost", "rand_start", "booster_energy", "speed_start", "lead_speed"].filter(id => ids.has(id)).length;
+    const t = teamTraitTiers();
+    if ((t.Dragon || 0) >= 1) n++;
+    if ((t.Fire || 0) >= 1) n++;
+    if ((t.Flying || 0) >= 1) n++;
+    return Math.min(n, 4);
+  }
   function carryStats() { const c = towerCarry(); return c ? (c.baseStats || statsOf(c.speciesId)) : null; }
   // Relic Statue: Rock Pokemon attack with DEF instead of ATK (Sp.DEF instead of Sp.ATK). Good only for a carry
   // whose defense is higher than the attack stat it uses - bad for a hard hitter like Aerodactyl (ATK 105, DEF 65).
