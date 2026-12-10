@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = "0.4.7";
+  const VERSION = "0.4.8";
   const OPTIONS = {
     tickMs: 500,
     stuckMs: 25000,
@@ -729,10 +729,19 @@
     const slots = team.map((m, i) => i).filter(i => team[i].currentHp > 0 && !FIXED_ITEM(team[i].heldItem?.id));
     const items = slots.map(i => team[i].heldItem).filter(Boolean);
     if (!items.length || slots.length < 2) return false;
-    const weight = k => 1 / Math.pow(2, k); // slot order = battle order
+    // Slot order = battle order, so the lead counts most. In the tower the carry fights most of every battle,
+    // so it counts fully wherever it stands.
+    const carry = isTower() ? towerCarry() : null;
+    const weight = (k, i) => (carry && team[i] === carry ? 1 : 1 / Math.pow(2, k));
     const cache = new Map();
     const val = (i, it) => { const key = i + ":" + (it ? it.id : "-"); if (!cache.has(key)) cache.set(key, holdValue(team[i], it, foes)); return cache.get(key); };
-    const total = assign => slots.reduce((s, i, k) => s + weight(k) * val(i, assign[k]), 0);
+    // A tiny cost per moved item: an item that helps no one (Sharp Beak with no Flying move left to boost)
+    // stays where it was instead of landing on whoever ends up with it.
+    const cur = slots.map(i => team[i].heldItem || null);
+    const moved = assign => assign.reduce((n, it, k) => n + ((it ? it.id : null) !== (cur[k] ? cur[k].id : null) ? 1 : 0), 0);
+    const raw = assign => slots.reduce((s, i, k) => s + weight(k, i) * val(i, assign[k]), 0);
+    const base = Math.max(raw(cur), 1e-6);
+    const total = assign => raw(assign) - 0.002 * base * moved(assign);
     const pool = items.concat(Array(slots.length - items.length).fill(null));
     let best = null;
     for (const p of permutations(pool.map((_, k) => k))) {
@@ -740,7 +749,7 @@
       const v = total(assign);
       if (!best || v > best.v + 1e-9) best = { v, assign };
     }
-    const now = total(slots.map(i => team[i].heldItem || null));
+    const now = total(cur);
     if (!best || best.v <= now * 1.05) return false;
     slots.forEach((i, k) => { team[i].heldItem = best.assign[k]; try { if (typeof syncMegaForm === "function") syncMegaForm(team[i]); } catch (_) {} });
     try { if (typeof saveRun === "function") saveRun(); } catch (_) {}
