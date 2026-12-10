@@ -336,6 +336,20 @@ test("Catch nodes in the tower: catches already taken on this map lower the next
   check(r.after2 < r.fresh / 3 && r.path === 0, JSON.stringify(r));
 });
 
+test("Tower lead: the carry leads even with a type disadvantage", async (page, check) => {
+  await tower(page);
+  const r = await page.evaluate(() => {
+    const c = mon(142, 30, 1, 2); c._isStarter = true;            // Aerodactyl (Rock) vs Water foes
+    state.team = [mon(99, 30, 1, 2), c, mon(16, 30, 1, 1)];         // Kingler would be the type pick
+    const water = [foe(120, 26), foe(121, 28)];
+    const even = __t.bestOrder(water, true).order[0];
+    state.isEndlessMode = false;                                    // story mode still picks by type
+    const story = __t.bestOrder(water, true).order[0];
+    return { even, story };
+  });
+  check(r.even === 1, JSON.stringify(r));
+});
+
 test("Legendary: added with room; with a full team it replaces the weakest member only if it is better, else cancel", async (page, check) => {
   const run1 = async (full, legName = "Mewtwo") => page.evaluate(([full, legName]) => {
     document.querySelectorAll("#swap-screen,#catch-screen").forEach(e => e.remove());

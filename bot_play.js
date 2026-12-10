@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = "0.5.10";
+  const VERSION = "0.5.11";
   const OPTIONS = {
     tickMs: 500,
     stuckMs: 25000,
@@ -640,8 +640,11 @@
     const hp = m => (healed ? 1 : m.maxHp ? Math.max(0, m.currentHp) / m.maxHp : 1);
     const score = i => strengthVs(team[i], foes) * (0.4 + 0.6 * hp(team[i]));
     const greedy = alive.slice().sort((a, z) => score(z) - score(a));
+    const carry = isTower() ? towerCarry() : null;
+    let carryLead = carry ? team.indexOf(carry) : -1;
+    if (carryLead >= 0 && !alive.includes(carryLead)) carryLead = -1;
     if (foes.every(f => f.baseStats) && alive.length) {
-      let best = null;
+      let best = null, bestCarry = null;
       const perms = permutations(alive);
       const limit = Math.max(2, Math.floor(6000 / perms.length)); // keep it to a few thousand simulated fights
       for (const p of perms) {
@@ -649,9 +652,18 @@
         if (!sim) continue;
         const key = (sim.wonShare != null ? sim.wonShare : sim.won ? 1 : 0) * 10 + sim.margin;
         if (!best || key > best.key + 1e-9) best = { key, order: p.concat(down), sim };
+        if (carryLead >= 0 && p[0] === carryLead && (!bestCarry || key > bestCarry.key + 1e-9)) bestCarry = { key, order: p.concat(down), sim };
+      }
+      // Tower: the carry leads. The simulation leaves out relics, passives and most item effects, all built
+      // around the carry, so it underrates it; only a clear predicted loss with the carry in front, while
+      // another lead clearly wins, moves it back.
+      if (bestCarry && best) {
+        const w = x => (x.sim.wonShare != null ? x.sim.wonShare : x.sim.won ? 1 : 0);
+        if (!(w(bestCarry) < 0.4 && w(best) - w(bestCarry) > 0.4)) best = bestCarry;
       }
       if (best) return { order: best.order, sim: best.sim, simulated: true };
     }
+    if (carryLead >= 0) { greedy.splice(greedy.indexOf(carryLead), 1); greedy.unshift(carryLead); }
     const order = greedy.concat(down);
     return { order, sim: null, simulated: false, quality: orderQuality(order, score) };
   }
