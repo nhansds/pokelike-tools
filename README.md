@@ -93,7 +93,7 @@ Settings (`localStorage` keys): `pokelikeBotStarter` (starter name), `pokelikeBo
 Start a Normal tower run yourself, then turn the bot on. On the starter screen it picks Aerodactyl (change it with `localStorage.setItem("pokelikeBotTowerStarter", "Name")`). It plays the run around one carry (the starter):
 it plans each map around that map's boss (the region's three bosses are known from the start), picks relics
 that suit the team's types, prefers catches that complete trait tiers, and sets order and items before each boss.
-When the tower run ends it stops, so you choose the next run. It will not play a Hardcore tower run.
+When a tower run ends it starts the next one by itself: Play Again, then back through the tower menu (Resume Tower, Normal, the stage, Enter Tower). The stage is Kanto unless you set `localStorage.setItem("pokelikeBotTowerStage", "Johto")`. It remembers whether you last played the tower or story (`pokelikeBotMode`). Set `localStorage.setItem("pokelikeBotAutoRestart", "0")` to make it stop after each run instead. It never clicks Hardcore and will not play a Hardcore tower run.
 
 ## Updating the extension manually
 

@@ -226,4 +226,25 @@ test("Tower learning: relics from runs that beat more bosses get a bonus, ones f
   check(r.bracer > r.before && r.root < 3.6 && r.learned[0] > 0 && r.learned[1] < 0 && r.again === null, JSON.stringify(r));
 });
 
+test("Tower restart: from the tower menu it clicks Normal, the Kanto stage, then Enter Tower - never Hardcore", async (page, check) => {
+  await page.evaluate(() => {
+    document.querySelectorAll("#catch-screen").forEach(e => e.remove());
+    localStorage.setItem("pokelikeBotMode", "tower");
+    window._currentScreenId = null; window.clicks = [];
+    const menu = document.createElement("div"); menu.id = "tower-menu"; document.body.appendChild(menu);
+    const add = (tag, id, text, cls = "") => { const e = document.createElement(tag); if (id) e.id = id; e.className = cls; e.textContent = text;
+      e.style.cursor = "pointer"; e.addEventListener("click", () => { window.clicks.push(id || text.split(" ")[0]);
+        if (id === "btn-tower-normal") e.className += " active"; }); menu.appendChild(e); return e; };
+    add("button", "btn-tower-normal", "NORMAL"); add("button", "btn-tower-hardcore", "HARDCORE");
+    const sec = add("div", "", "Main Towers", "tower-section"); sec.style.cursor = "auto";
+    add("div", "", "KANTO GEN 1 Clears 3", "tower-card"); add("div", "", "JOHTO GEN 2 Clears 1", "tower-card");
+    add("button", "btn-endless-run", "Enter Tower");
+    window.__bt = __t.createBot(); window.__bt.start();
+  });
+  await page.waitForTimeout(5000);
+  const r = await page.evaluate(() => { window.__bt.stop && window.__bt.stop(); return window.clicks; });
+  check(r[0] === "btn-tower-normal" && r.includes("KANTO") && r.includes("btn-endless-run") && !r.includes("btn-tower-hardcore") && !r.includes("JOHTO")
+    && r.indexOf("KANTO") < r.indexOf("btn-endless-run"), JSON.stringify(r));
+});
+
 run();

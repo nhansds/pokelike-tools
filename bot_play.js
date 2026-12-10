@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = "0.4.0";
+  const VERSION = "0.4.1";
   const OPTIONS = {
     tickMs: 500,
     stuckMs: 25000,
@@ -26,6 +26,8 @@
   // Region to play: "johto" (Gold/Silver, the default now) or "kanto". Change with
   // localStorage.setItem("pokelikeBotRegion", "kanto").
   const REGION_KEY = "pokelikeBotRegion";
+  const MODE_KEY = "pokelikeBotMode"; // "tower" or "story": set by itself from the last run the bot saw
+  const TOWER_STAGE_KEY = "pokelikeBotTowerStage"; // which tower to enter after a tower run ends (default Kanto)
   const region = () => (localStorage.getItem(REGION_KEY) || "johto").toLowerCase();
   const STARTERS_BY_REGION = { kanto: ["Charmander", "Squirtle"], johto: ["Chikorita", "Cyndaquil", "Totodile"] };
   const defaultStarters = () => STARTERS_BY_REGION[region()] || STARTERS_BY_REGION.kanto; // one picked at random per run
@@ -346,6 +348,34 @@
   let warnedNoTypes = false;
   let elitePrepDone = null;
   let towerRun = false, lastTowerTag = null, lastTeam = null;
+  const towerMenuClicks = {}; // key -> time, so the menu walker doesn't click the same thing over and over
+
+  function towerStage() { return localStorage.getItem(TOWER_STAGE_KEY) || "Kanto"; }
+
+  // Walk the menus back into a Normal tower run: Resume Tower, Normal, the stage, Enter Tower, or the
+  // Battle Tower button. Never Hardcore. Returns a note when it clicked something, else null.
+  function towerMenuStep() {
+    const ok = el => el && visible(el) && !el.disabled && !/hardcore/i.test(el.id + " " + el.className + " " + norm(el.innerText));
+    const fresh = key => !towerMenuClicks[key] || Date.now() - towerMenuClicks[key] > 2500;
+    const press = (key, el, what) => { towerMenuClicks[key] = Date.now(); clickEl(el); return what; };
+    const byId = id => { const el = document.getElementById(id); return ok(el) ? el : null; };
+    let el;
+    if ((el = byId("btn-continue-endless")) && fresh("resume")) return press("resume", el, "tower: Resume Tower");
+    const menuOpen = [...document.querySelectorAll(".tower-section")].some(visible);
+    if ((el = byId("btn-tower-normal")) && !/\bactive\b/.test(el.className) && fresh("normal")) return press("normal", el, "tower: Normal");
+    if (menuOpen && fresh("stage")) {
+      const re = new RegExp(`^\\s*${towerStage().replace(/[^a-z0-9 ]/gi, "")}\\b`, "i");
+      const card = clickablesIn(document.body).filter(ok)
+        .filter(c => re.test(norm(c.innerText)) && !/^btn-tower-/.test(c.id))
+        .sort((a, b) => norm(a.innerText).length - norm(b.innerText).length)[0];
+      if (card) return press("stage", card, `tower: stage ${towerStage()}`);
+    }
+    if ((el = byId("btn-endless-run")) && fresh("enter")) return press("enter", el, "tower: Enter Tower");
+    const towerBtn = [...document.querySelectorAll(".history-battle-tower-btn")].find(ok)
+      || clickablesIn(document.body).filter(ok).find(c => /^\s*battle\s*tower\s*$/i.test(norm(c.innerText)) && c.matches("button,a,[role='button']"));
+    if (towerBtn && fresh("tower")) return press("tower", towerBtn, "tower: Battle Tower");
+    return null;
+  }
   const REROLL_MAX_PER_CARD = 3, REROLL_MAX_PER_NODE = 6; // safety caps in case rerolls are unlimited
   let chosenArranged = null; // node whose team order was already decided
   let lastArrange = null;    // { nodeId, text }: what the bot did with the order before this node (for the fight log)
@@ -2509,7 +2539,21 @@
         const f = (window.__pokelikeBotFights || []).slice(-1)[0];
         const prog = towerLearnRecord();
         logDecision("tower-end", [], "lost", { bosses: prog, at: lastTowerTag?.at, relics: lastTowerTag?.relics, traits: lastTowerTag?.traits, team: lastTeam, lastFight: f ? `${f.node}${f.label ? ":" + f.label : ""} ${f.result}` : null });
-        return halt("tower run over - start the next one and turn the bot back on");
+        if (localStorage.getItem(AUTO_KEY) === "0") return halt("tower run over - auto restart is off");
+        // fall through: the game-over handler below clicks Play Again / Continue, then the menu walker
+        // takes it back into the tower
+      }
+      if (hasState && screen === "map-screen") { try { localStorage.setItem(MODE_KEY, isTower() ? "tower" : "story"); } catch (_) {} }
+      // Tower mode: between runs, find the way back into a Normal tower run.
+      if (localStorage.getItem(MODE_KEY) === "tower" && localStorage.getItem(AUTO_KEY) !== "0"
+          && (!screen || screen === "title-screen" || !document.getElementById(screen))
+          && Date.now() - lastActionAt >= 800) {
+        const t = towerMenuStep();
+        if (t) { lastActionAt = Date.now(); note = t; return badge(`Bot on (v${VERSION}) - ${note}`); }
+        if (screen !== "title-screen") {
+          if (idleFor > 6000) return learn(screen || "tower-menu");
+          note = "tower: looking for the way back in"; return badge(`Bot on (v${VERSION}) - ${note}`);
+        }
       }
       if (hasState && isTower()) { try { towerLearnTrack(); } catch (_) {} lastTowerTag = towerTag(); lastTeam = (state.team || []).map(m => `${m.name} L${m.level}${m.heldItem ? " @" + (m.heldItem.name || m.heldItem.id) : ""}`); }
       if (screen === "title-screen" || screen === "trainer-screen") {
@@ -2519,7 +2563,8 @@
         const items = clickablesIn(document.getElementById(screen));
         const text = el => norm(el.innerText) + " " + el.id;
         // Pick the region first (once per visit to this screen), then start the run.
-        const regionBtn = REGION_BTN_RE[region()] && regionClickedOn !== screen
+        const towerMode = localStorage.getItem(MODE_KEY) === "tower";
+        const regionBtn = !towerMode && REGION_BTN_RE[region()] && regionClickedOn !== screen
           ? items.find(el => REGION_BTN_RE[region()].test(text(el)) && !AVOID_TITLE_RE.test(text(el)) && !/silver[_ ]?powder/i.test(text(el)))
           : null;
         if (regionBtn) { regionClickedOn = screen; lastActionAt = Date.now(); clickEl(regionBtn); note = `${screen.replace("-screen", "")}: region ${region()}`; return badge(`Bot on (v${VERSION}) - ${note}`); }
