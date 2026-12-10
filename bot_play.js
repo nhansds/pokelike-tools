@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = "0.5.28";
+  const VERSION = "0.5.29";
   const OPTIONS = {
     tickMs: 500,
     stuckMs: 25000,
@@ -947,7 +947,7 @@
     const team = (state.team || []).filter(Boolean);
     if (!team.length) return null;
     const passives = opts.passives || state.passives || [];
-    const key = JSON.stringify([order, healed, team.map(m => [m.speciesId, m.level, m.currentHp, m.heldItem?.id, m.moveTier]), foes.map(f => [f.speciesId, f.level, f.heldItem?.id, f.currentHp]), passives.map(p => p.id)]);
+    const key = JSON.stringify([order, healed, team.map(m => [m.speciesId, m.level, m.currentHp, m.heldItem?.id, m.moveTier]), foes.map(f => [f.speciesId, f.level, f.heldItem?.id, f.currentHp]), passives.map(p => p.id), opts.tierAdd || null]);
     if (gameSimCache.has(key)) return gameSimCache.get(key);
     let saved = null;
     try { saved = getRngSeed(); } catch (_) {}
@@ -959,7 +959,9 @@
       for (let r = 0; r < GAME_SIM_RUNS; r++) {
         const mine = order.map(i => { const c = cloneMon(team[i]); if (healed) c.currentHp = c.maxHp; return c; });
         const theirs = foes.map(cloneMon);
-        const cfg = buildTraitsConfig(computeTraitTiers(team, 0, passives, theirs), enemyTiers, [...passives, ...(state.runBuffs || [])]);
+        const ourTiers = computeTraitTiers(team, 0, passives, theirs) || {};
+        for (const [t, n] of Object.entries(opts.tierAdd || {})) ourTiers[t] = Math.max(0, Math.min(12, (ourTiers[t] || 0) + n));
+        const cfg = buildTraitsConfig(ourTiers, enemyTiers, [...passives, ...(state.runBuffs || [])]);
         seedRng((Math.imul(r + 1, 2654435761) ^ 0x5bd1e995) >>> 0);
         const res = runBattle(mine, theirs, (state.items || []).map(x => ({ ...x })), [], null, cfg, passives);
         if (!res || !Array.isArray(res.pTeam)) throw new Error("runBattle returned no teams");
@@ -1775,8 +1777,13 @@
     if (type === "Poison") return (teamTraitTiers().Electric || 0) >= 1 ? 1.2 : 1;
     return 1;
   }
+  // With the game's engine, half the weight is what one more level of the passive does for this team against the
+  // next boss (passiveMeasured, which already includes how well it fits the carry); otherwise the hand weight.
   function traitW(type) {
-    return (TRAIT_W[type] ?? 1) * (1 + towerLearned("traits", type)) * traitFit(type);
+    const hand = (TRAIT_W[type] ?? 1) * traitFit(type);
+    let m = null;
+    try { m = isTower() ? passiveMeasured(type) : null; } catch (_) { m = null; }
+    return (m == null ? hand : 0.5 * hand + 0.5 * m) * (1 + towerLearned("traits", type));
   }
   // In the tower one carry does the work; the rest of the team is there for traits. So a catch's own carry
   // potential counts for less (40%) than in story mode, and traits (towerTraitBonus) for more.
@@ -2056,7 +2063,7 @@
     if (!order) return null;
     const pool = typeof PASSIVE_ITEM_POOL !== "undefined" ? PASSIVE_ITEM_POOL : [];
     const mine = state.passives || [];
-    const run = list => { const x = gameSim(foes, true, order, g.trainer || foes.trainer, { passives: list }); return x ? keyOfSim(x) : null; };
+    const run = (list, tierAdd) => { const x = gameSim(foes, true, order, g.trainer || foes.trainer, { passives: list, tierAdd }); return x ? keyOfSim(x) : null; };
     const base = run(mine);
     // Bracer's gain: added if we don't have it, or what removing ours costs.
     const pb = pool.find(x => x.id === "power_bracer") || { id: "power_bracer" };
@@ -2064,7 +2071,7 @@
     const pbOther = hasPb ? run(mine.filter(x => x.id !== "power_bracer")) : run([...mine, pb]);
     if (base == null || pbOther == null) return null;
     const pbGain = hasPb ? base - pbOther : pbOther - base;
-    relicMeasureCtx = { ck, foes, order, base, pbGain, run, cache: new Map(), boss: g.name };
+    relicMeasureCtx = { ck, foes, order, base, pbGain, run, cache: new Map(), tiers: new Map(), boss: g.name };
     return relicMeasureCtx;
   }
   // Measured worth of relic r for this team on the next boss, in hand-value units (null if it can't be measured).
@@ -2079,6 +2086,20 @@
     const gain = other == null ? null : owned ? ctx.base - other : other - ctx.base;
     const v = gain == null ? null : Math.max(-5, Math.min(9, 4.5 * gain / ctx.pbGain));
     ctx.cache.set(r.id, v);
+    return v;
+  }
+  // Passive weights measured the same way: the next boss fight with one more level of that passive for our team,
+  // in Power Bracer units (Bracer = 1.5, about what one Fire level, +1 ATK stage = +30% damage, should be worth).
+  // Bug (levels after fights) acts outside the fight and is not measured.
+  function passiveMeasured(type) {
+    if (type === "Bug") return null;
+    let ctx = null;
+    try { ctx = relicMeasureContext(); } catch (_) { ctx = null; }
+    if (!ctx || !(ctx.pbGain > 0.05)) return null;
+    if (ctx.tiers.has(type)) return ctx.tiers.get(type);
+    const other = ctx.run(state.passives || [], { [type]: 1 });
+    const v = other == null ? null : Math.max(0.1, Math.min(3, 1.5 * (other - ctx.base) / ctx.pbGain));
+    ctx.tiers.set(type, v);
     return v;
   }
   // Relic value for picking: hand value blended with the measurement when there is one.
@@ -3569,6 +3590,17 @@
         } catch (e) { console.warn("[Pokelike Bot] download failed, use the returned text", e); }
         console.log(`[Pokelike Bot] battle code: ${done.length} functions, ${nConst} constant tables, ${Math.round(text.length / 1024)} KB, text lookups ${resolved ? "resolved (" + resolved + " lookup function" + (resolved > 1 ? "s" : "") + ")" : "NOT resolved"}. Downloaded - send the file to Claude.`);
         return { functions: done.length, constants: nConst, kb: Math.round(text.length / 1024), decoders: resolved };
+      },
+      // Passive weights: hand-set (x carry fit) vs measured with the game's engine on the next boss, and what is used.
+      passiveWeights() {
+        const rows = Object.keys(TRAIT_W).map(t => {
+          const hand = (TRAIT_W[t] ?? 1) * traitFit(t);
+          let m = null; try { m = passiveMeasured(t); } catch (_) {}
+          return { passive: t, hand: +hand.toFixed(2), measured: m == null ? "-" : +m.toFixed(2), learned: +towerLearned("traits", t).toFixed(2), used: +traitW(t).toFixed(2) };
+        }).sort((a, b) => b.used - a.used);
+        console.log(`[Pokelike Bot] passive weights${relicMeasureCtx ? " (measured vs " + (relicMeasureCtx.boss || "the next boss") + ")" : " (no engine measurement: hand weights)"}`);
+        console.table(rows);
+        return rows;
       },
       towerSnapshot() {
         if (typeof state !== "object" || !state || !isTower()) return null;

@@ -409,6 +409,28 @@ test("Relics measured with the game engine: in-fight relics scaled against Power
   check(Math.abs(r.hit.m - 2.25) < 0.01 && r.bad < 0 && r.exp.m === null && Math.abs(r.owned - 2.25) < 0.01 && r.seed === 99, JSON.stringify(r));
 });
 
+test("Passive weights measured with the game engine: one more level of each passive vs Power Bracer; Bug not measured", async (page, check) => {
+  await tower(page, { mapIdx: 1 });
+  const r = await page.evaluate(() => {
+    const carry = mon(142, 31, 1, 0); carry._isStarter = true; state.team = [carry, mon(81, 31, 1, 0)]; state.passives = [];
+    let seed = 5;
+    const fake = { getRngSeed: () => seed, seedRng: s => { seed = s; }, computeTraitTiers: () => ({}),
+      buildTraitsConfig: (a) => ({ a }),
+      runBattle: (p, e, bag, ei, x, cfg, rel) => {
+        const b = (rel || []).some(q => q.id === "power_bracer") ? 0.2 : 0;
+        const fire = 0.3 * ((cfg.a || {}).Fire || 0);
+        e.forEach(m => { m.maxHp = 100; m.currentHp = Math.round(100 * (0.7 - b - fire)); });
+        return { playerWon: false, pTeam: p, eTeam: e };
+      } };
+    Object.assign(window, fake);
+    const out = { fire: __t.passiveMeasured("Fire"), elec: __t.passiveMeasured("Electric"), bug: __t.passiveMeasured("Bug"), wFire: __t.traitW("Fire"), wElec: __t.traitW("Electric") };
+    for (const k of Object.keys(fake)) delete window[k];
+    out.seed = seed;
+    return out;
+  });
+  check(Math.abs(r.fire - 2.25) < 0.01 && r.elec === 0.1 && r.bug === null && r.wFire > r.wElec && r.seed === 5, JSON.stringify(r));
+});
+
 test("Snowball: stacking boosts (Power Herb, Wise Glasses) rank with Power Bracer; Sun Stone grows with boost sources", async (page, check) => {
   await tower(page);
   const r = await page.evaluate(() => {
