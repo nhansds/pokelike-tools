@@ -249,7 +249,7 @@ test("Reroll: rerolls a map in the bottom 40%, plays a typical one", async (page
   check(r.afterGood === 1, `typical map played\n    ${r.logs[1]}`);
 });
 
-test("Next map: before a Silver map, a hurt team heals before the gym even when the gym is safe", async (page, check) => {
+test("After the gym: HP resets, so a safe gym is not preceded by a center just to top up", async (page, check) => {
   await page.evaluate(() => {
     state.gen2Mode = true; state.currentMap = 0; state.badges = 0;
     window.JOHTO_GYM_LEADERS = [{ type: "Flying", team: [foe(16, 9), foe(17, 10)] }, { type: "Bug", team: [foe(12, 21), foe(123, 23)] }];
@@ -259,10 +259,10 @@ test("Next map: before a Silver map, a hurt team heals before the gym even when 
     buildMap([["pokecenter"], ["item"]], 10);
     return pick();
   });
-  check(r.type === "pokecenter", `picked ${r.type}\n${r.log}`);
+  check(r.type === "item", `picked ${r.type}\n${r.log}`);
 });
 
-test("Next map: a nearly healthy team still takes an easy trainer (XP) over a top-up", async (page, check) => {
+test("After the gym: a nearly healthy team still takes an easy trainer (XP) over a top-up", async (page, check) => {
   await page.evaluate(() => {
     state.gen2Mode = true; state.currentMap = 0; state.badges = 0;
     window.JOHTO_GYM_LEADERS = [{ type: "Flying", team: [foe(16, 9), foe(17, 10)] }, { type: "Bug", team: [foe(12, 21), foe(123, 23)] }];
