@@ -248,6 +248,26 @@ test("Passive relics: worth more the higher the passive, some when one catch awa
   check(r.none < r.one && r.one < r.t1 && r.t1 < r.t2, JSON.stringify(r));
 });
 
+test("Rare Candy: in the tower it always goes to the carry, even when a fresh low-level catch would gain more", async (page, check) => {
+  await tower(page);
+  const r = await page.evaluate(async () => {
+    const carry = mon(142, 90, 1, 0); carry._isStarter = true; state.team = [mon(16, 5, 1, 0), carry];
+    window.USABLE_ITEM_POOL = [{ id: "rare_candy", name: "Rare Candy" }];
+    window.clicks = [];
+    const modal = document.createElement("div"); modal.className = "game-modal";
+    modal.innerHTML = '<div><div class="equip-item-name">Rare Candy</div></div>'
+      + state.team.map(m => `<div class="row"><span>${m.name}</span><button data-n="${m.name}">Use</button></div>`).join("") + '<button>Cancel</button>';
+    document.body.appendChild(modal);
+    modal.querySelectorAll("button").forEach(b => b.addEventListener("click", () => window.clicks.push(b.dataset.n || b.textContent)));
+    window.__bt = __t.createBot(); window.__bt.start();
+    await new Promise(res => setTimeout(res, 3000));
+    window.__bt.stop && window.__bt.stop();
+    modal.remove(); delete window.USABLE_ITEM_POOL;
+    return window.clicks;
+  });
+  check(r[0] === "Aerodactyl", JSON.stringify(r));
+});
+
 test("Snowball: stacking boosts (Power Herb, Wise Glasses) rank with Power Bracer; Sun Stone grows with boost sources", async (page, check) => {
   await tower(page);
   const r = await page.evaluate(() => {

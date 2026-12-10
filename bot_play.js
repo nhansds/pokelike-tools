@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = "0.5.19";
+  const VERSION = "0.5.20";
   const OPTIONS = {
     tickMs: 500,
     stuckMs: 25000,
@@ -2490,8 +2490,12 @@
       const closeBtn = [...scope.querySelectorAll("button,[role=button],span,div")].filter(visible).find(e => CLOSE_RE.test(e.innerText || e.getAttribute("aria-label") || ""));
       const rows = holderRows();
       const r = b.scoreItem(id, rows, itemContext());
-      const target = r.holder != null ? rows[r.holder] : null;
-      const worth = usable ? r.score > 0 : r.score > 0.5;
+      let target = r.holder != null ? rows[r.holder] : null;
+      let worth = usable ? r.score > 0 : r.score > 0.5;
+      // Tower: Rare Candy always goes to the carry. Levels on a backup (even a fresh low-level catch, where +3
+      // levels look like a big gain) do far less than levels on the Pokemon that fights most of every battle.
+      const candyCarry = isTower() && id === "rare_candy" ? rows.find(h => (state.team || []).filter(Boolean)[h.idx] === towerCarry()) : null;
+      if (candyCarry) { target = candyCarry; worth = true; }
       const verb = usable ? "use" : "equip";
       if (!target || !worth) {
         if (closeBtn) { lastActionAt = Date.now(); clickEl(closeBtn); console.log(`[Pokelike Bot] ${name}: nobody gains enough, closed (value ${r.score.toFixed(1)})`); return `${name}: kept / cancelled`; }
