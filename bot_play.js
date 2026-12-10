@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = "0.5.15";
+  const VERSION = "0.5.16";
   const OPTIONS = {
     tickMs: 500,
     stuckMs: 25000,
@@ -1589,7 +1589,7 @@
   function catchTotal(r, c) {
     let v = r.score;
     if (isTower()) v -= (1 - TOWER_SOLO_W) * (1.5 * (r.carry || 0) + 0.5 * (r.potential || 0));
-    return v + towerTraitBonus(c.types, c.traitInfo, c) + (c.shiny ? shinyBonus() : 0);
+    return v + towerTraitBonus(c.types, c.traitInfo, c) + (c.shiny ? shinyBonus() : 0) + (c.newDex ? dexBonus() : 0);
   }
   function towerTraitBonus(types, info, card) {
     if (!isTower()) return 0;
@@ -2022,6 +2022,28 @@
     try { if (isTower()) for (const p of state.passives || []) if (p && (p.id === "shiny_dmg" || p.id === "shiny_def")) v += 1; } catch (_) {}
     return v;
   }
+  // A species we have never caught fills a Pokedex entry. The game keeps the Pokedex itself (_isDexCaught);
+  // if that isn't readable, the bot's own record of species it has seen on our team is used.
+  // pokelikeBotDexBonus sets how much it is worth (default 0.8, "0" turns it off).
+  const DEX_SEEN_KEY = "pokelikeBotDexSeen";
+  function dexBonus() {
+    const v = Number(localStorage.getItem("pokelikeBotDexBonus"));
+    return localStorage.getItem("pokelikeBotDexBonus") != null && isFinite(v) ? Math.max(0, v) : 0.8;
+  }
+  function dexSeen() { try { return new Set(JSON.parse(localStorage.getItem(DEX_SEEN_KEY) || "[]")); } catch (_) { return new Set(); } }
+  function noteDexSeen() {
+    try {
+      const seen = dexSeen(), n = seen.size;
+      for (const m of state.team || []) if (m && m.speciesId) seen.add(m.speciesId);
+      if (seen.size !== n) localStorage.setItem(DEX_SEEN_KEY, JSON.stringify([...seen]));
+    } catch (_) {}
+  }
+  function dexIsNew(id) {
+    if (!id) return false;
+    try { if (typeof _isDexCaught === "function") { const r = _isDexCaught(id); if (typeof r === "boolean") return !r; } } catch (_) {}
+    noteDexSeen();
+    return !dexSeen().has(id);
+  }
   function cardIsShiny(el) {
     const re = /shiny|aurora/i;
     if (re.test(el.className && el.className.baseVal != null ? el.className.baseVal : el.className)) return true;
@@ -2042,7 +2064,7 @@
       const shiny = cardIsShiny(el);
       let bs = dex ? (dex.baseStats || statsOf(dex.id)) : null;
       try { const fid = dex && typeof resolveEvoForLevel === "function" ? resolveEvoForLevel(dex.id, 100) : null; if (typeof fid === "number" && fid !== dex.id) bs = statsOf(fid) || bs; } catch (_) {}
-      return { el, name: name.replace(/[★✦✨]/g, "").trim(), level, types, shiny, bs, bst: dex ? finalBst(dex.id) : 450, carry: carryScore(dex), traitInfo: isTower() ? cardTraitInfo(el) : null };
+      return { el, name: name.replace(/[★✦✨]/g, "").trim(), level, types, shiny, bs, bst: dex ? finalBst(dex.id) : 450, carry: carryScore(dex), traitInfo: isTower() ? cardTraitInfo(el) : null, id: dex ? dex.id : null, newDex: !!(dex && dexIsNew(dex.id)) };
     }).filter(c => c.name && c.types.length);
   }
 
@@ -2759,7 +2781,7 @@
       caughtAt = Date.now(); lastActionAt = Date.now();
       clickEl(best.c.el);
       b.recordCatch(best.c.name, best.c.types);
-      return `catch: ${best.c.name} (${best.c.types.join("/")})`;
+      return `catch: ${best.c.name} (${best.c.types.join("/")})${best.c.newDex ? ", new for the Pokedex" : ""}`;
     }
 
     // Item screen: score every offered item (held items by what they add to the Pokemon that gains most,

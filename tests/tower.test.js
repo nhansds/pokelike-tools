@@ -205,6 +205,24 @@ test("Trait weights from the game's descriptions: with a fast carry Water beats 
   check(r.Water > r.Normal && r.Water > r.Steel && r.Water > r.Flying && r.Fighting < Math.min(r.Normal, r.Steel, r.Poison), JSON.stringify(r));
 });
 
+test("Pokedex: a species never caught gets a catch bonus (game's Pokedex first, else the bot's own record)", async (page, check) => {
+  await tower(page);
+  const r = await page.evaluate(() => {
+    localStorage.removeItem("pokelikeBotDexSeen"); localStorage.removeItem("pokelikeBotDexBonus");
+    const carry = mon(142, 12, 1, 0); carry._isStarter = true; state.team = [carry, mon(16, 10, 1, 0)];
+    const own = { pidgey: __t.dexIsNew(16), pikachu: __t.dexIsNew(25) };
+    window._isDexCaught = id => id === 25;
+    const game = { pidgey: __t.dexIsNew(16), pikachu: __t.dexIsNew(25) };
+    delete window._isDexCaught;
+    const base = { score: 1 }, card = { types: [], traitInfo: [] };
+    const bonus = __t.catchTotal(base, { ...card, newDex: true }) - __t.catchTotal(base, card);
+    localStorage.setItem("pokelikeBotDexBonus", "0"); const off = __t.catchTotal(base, { ...card, newDex: true }) - __t.catchTotal(base, card);
+    localStorage.removeItem("pokelikeBotDexBonus");
+    return { own, game, bonus, off };
+  });
+  check(!r.own.pidgey && r.own.pikachu && r.game.pidgey && !r.game.pikachu && r.bonus > 0.5 && r.off === 0, JSON.stringify(r));
+});
+
 test("Snowball: stacking boosts (Power Herb, Wise Glasses) rank with Power Bracer; Sun Stone grows with boost sources", async (page, check) => {
   await tower(page);
   const r = await page.evaluate(() => {

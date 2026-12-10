@@ -7,7 +7,7 @@ const path = require("path");
 const { chromium } = require("playwright");
 
 const REPO = path.join(__dirname, "..");
-const EXPOSE = ["isCarryAt", "catchTotal", "map0Eval", "maybeRerollMap0", "nodeFoes", "simulateGym", "foesFight", "bestOrder", "planRoute", "decisionContext", "pickNodeLearned",
+const EXPOSE = ["isCarryAt", "dexIsNew", "catchTotal", "map0Eval", "maybeRerollMap0", "nodeFoes", "simulateGym", "foesFight", "bestOrder", "planRoute", "decisionContext", "pickNodeLearned",
   "gauntletOrder", "simOnce", "fightCap", "eliteList", "nextGym", "towerBosses", "gymList", "gymStart", "relicValue", "relicOfCard", "towerTraitBonus", "towerCarry", "cardTraitInfo", "createBot", "towerLearnTrack", "towerLearnRecord", "towerLearned", "cardIsShiny", "catchCards", "towerCatchNodeValue"];
 
 function fakeGame() {

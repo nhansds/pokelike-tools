@@ -85,6 +85,7 @@ Set in the game tab's console, e.g. `localStorage.setItem("pokelikeBotRegion", "
 | `pokelikeBotAutoItems` | on | `0`: choose and use items yourself. |
 | `pokelikeBotLearning` | on | `0`: fixed rules, no learned decisions. |
 | `pokelikeBotReroll` | on | `0`: never reroll the first story map. |
+| `pokelikeBotDexBonus` | `0.8` | Extra catch value for a species you have never caught (fills the Pokédex). `0` turns it off; higher favours new species more. |
 
 `pokelikeBotMode` (`story`/`tower`) is set by the bot itself from the last run it saw.
 
