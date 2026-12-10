@@ -1,142 +1,132 @@
-# Pokelike Speed + Shiny Hunt
+# Pokelike Tools
 
-A small Chrome extension for [pokelike.xyz](https://pokelike.xyz/) that adds a fast reset patch and an automatic starter shiny hunt helper.
+A Chrome extension for [pokelike.xyz](https://pokelike.xyz/) with a play bot that learns from its own games,
+plus a fast reset patch and a shiny starter hunt.
 
-> Unofficial fan-made helper. Not affiliated with Pokelike or Pokémon.
+> Unofficial fan-made helper. Not affiliated with Pokelike or Pokémon. Forked from
+> [nhansds/pokelike-tools](https://github.com/nhansds/pokelike-tools).
 
-## Features
-
-- Fast reset patch to reduce artificial reset delays.
-- Automatic starter shiny hunting after the run starts.
-- Detects the current starter from the in-run **TEAM** panel.
-- Automatically resets and reselects the same starter.
-- Does not use the `R` key, so it should not open the Pokédex by mistake.
-- Runs only on `https://pokelike.xyz/*`.
-- Uses local browser storage only.
-
-## Manual installation on Chrome / Chromium
+## Install
 
 1. Download or clone this repository.
-2. Make sure the extension files are inside a folder, for example:
+2. Open `chrome://extensions/` and turn on **Developer mode** (top right).
+3. Click **Load unpacked** and pick the repository folder.
+4. Open [pokelike.xyz](https://pokelike.xyz/) and click the extension icon.
 
-   ```text
-   pokelike-speed-shiny-hunt/
-   ├── manifest.json
-   ├── popup.html
-   ├── popup.js
-   ├── content.js
-   └── ...
-   ```
+To update: pull or download the new files, click the reload button on the extension's card in
+`chrome://extensions/`, then refresh the game tab.
 
-3. Open Chrome and go to:
+## The popup
 
-   ```text
-   chrome://extensions/
-   ```
+| Section | What it does |
+|---|---|
+| **Bot → Play bot** | Plays the game for you (story or Battle Tower, see below). |
+| **Helpers → Fast reset** | Removes the game's artificial delays when resetting a run. |
+| **Helpers → Shiny starter hunt** | Resets until the starter in your TEAM panel is shiny, then stops. Start a run first. |
+| **Log → Copy new log** | Copies a short text log of what happened since your last copy (hard fights, decisions, runs, what the bot learned). |
+| **Log → Copy everything** | Copies all stored data as JSON. |
+| **More** | Reset the shiny counter, or print a shiny-detection snapshot to the page console. |
 
-4. Enable **Developer mode** in the top-right corner.
-5. Click **Load unpacked**.
-6. Select the extension folder.
-7. Open [https://pokelike.xyz/](https://pokelike.xyz/).
-8. Click the extension icon and enable:
-   - **Fast reset patch**
-   - **Auto shiny hunt**
+The popup and the on-page badges take their font and colours from the game. The bot and the shiny hunt both
+drive the game, so turning one on turns the other off.
 
-## How to use the shiny hunt mode
+## Play bot
 
-1. Start a run and choose your starter normally.
-2. Once the run begins and your starter appears in the **TEAM** panel, enable **Auto shiny hunt**.
-3. The extension will:
-   - check the current starter,
-   - reset the run if it is not shiny,
-   - reselect the same starter,
-   - stop when a shiny starter is detected.
+It never plays ranked, Soul Link or verified runs, never plays a Hardcore tower run, and never uploads anything.
+Everything it learns stays in this browser's `localStorage` on pokelike.xyz.
 
-## Play bot (experimental)
+### Story mode
 
-Tick **Play bot** in the popup. It plays Johto by default (set `localStorage.pokelikeBotRegion = "kanto"` for Kanto), picks a starter at random (Chikorita, Cyndaquil or Totodile; Charmander or Squirtle in Kanto), walks the map, takes the
-move-tier TM when it helps, declines Wonder Trades, clicks **Play Again** after a defeat, clicks **Next Map** after each badge, and stops at the badge target (all 8 by default).
-It also **chooses catches**: it scores each wild Pokémon on final-evolution stats, type coverage and
-resistances against all remaining gyms of the region (nearer gyms count more), and new types for the team,
-then catches the best one (free while the team has fewer than 6). With a full team it flees.
-It also **chooses items**: each offered item is valued by what it adds to the Pokémon that gains most
-(type boosters on matching attackers, Choice Band only on physical ones, Moon Stone / Rare Candy / TM as
-levels or move upgrades), and it skips when nothing is worth it. Held items in the bag are equipped on
-the best holder and usable items are used right away (Sacred Ash is kept until someone faints).
-Item, TM and Move Tutor choices plan around **the next gym's real team** (the game's own gym leader data):
-each Pokémon's strength against it counts its move (power, STAB, type effectiveness, attack stat), its
-level against the gym's levels, and how hard the gym's types hit it back. `__pokelikeBot.plan()` shows it.
-Before every fight node it **picks the lead** (with the game's own swap-lead action): the healthy
-Pokémon that does best against that fight's foes (the gym's real team, a trainer's types, or a wild
-Pokémon of that level). Route predictions assume that lead. The console logs each swap.
-Team-swap choices are left to you for now. It refuses to run in ranked mode or Soul Link.
+Plays Johto by default (Kanto with `pokelikeBotRegion`) through all eight gyms, the Elite Four and the Champion,
+and starts the next run by itself after a win or a loss.
 
-**It learns from its own games** (stored in this browser's `localStorage` on pokelike.xyz; the bot itself never uploads it):
-
-- a fight model that learns how much level, move power, type matchup and HP decide wins;
-- what each map node type really gives (levels, move upgrades, HP, how often a run ended there);
-- how much stronger a move gets per tier;
-- which caught types and taken items show up in runs that earn badges.
-
-Route choices weigh levels against move upgrades through that model, push for XP while the gym looks hard,
-and prefer safety once it looks easy. The console logs every route choice with its scores.
-
-Console helpers on pokelike.xyz: `__pokelikeBot.brain()` (what it learned), `__pokelikeBot.resetBrain()`,
-`__pokelikeBot.fights()`. The popup's **Copy fight log + learning** button copies both as JSON.
-
-Settings (`localStorage` keys): `pokelikeBotStarter` (starter name), `pokelikeBotTargetBadges` (default: no limit, the bot plays through the Elite Four and the Champion; set e.g. `"1"` to stop after the first badge),
-`pokelikeBotLearning` = `"0"` for fixed rules, `pokelikeBotAutoRestart` = `"0"` to start runs yourself,
-`pokelikeBotAutoCatch` = `"0"` to choose catches yourself, `pokelikeBotAutoItems` = `"0"` to choose and use items yourself.
+- **Route:** plans the whole path to the gym. Levels matter most, so it favours trainers (the best XP). It also
+  weighs move upgrades, items, catches, HP and the chance of losing each fight, heals before the gym when it
+  needs to, and makes Silver a goal of its own. It can reroll a bad first map.
+- **Fights:** simulates each known fight (gym leaders from the game's own data, trainer types, wild levels) and
+  sets the team order and held items before it.
+- **Catches, items, Move Tutors, Wonder Trades:** picks what helps most against the gyms still ahead,
+  favouring Pokémon that can carry. With a full team it only replaces a member for a clearly better one.
+- **Screens:** handles Eevee's evolution choice, evolution animations, legendaries, badge and Play Again screens.
 
 ### Battle Tower (Normal)
 
-Start a Normal tower run yourself, then turn the bot on. On the starter screen it picks Aerodactyl (change it with `localStorage.setItem("pokelikeBotTowerStarter", "Name")`). It plays the run around one carry (the starter):
-it plans each map around that map's boss (the region's three bosses are known from the start), picks relics
-that suit the team's types, prefers catches that complete trait tiers, and sets order and items before each boss.
-When a tower run ends it starts the next one by itself: Play Again, then back through the tower menu (Resume Tower, Normal, the stage, Enter Tower). The stage is Kanto unless you set `localStorage.setItem("pokelikeBotTowerStage", "Johto")`. It remembers whether you last played the tower or story (`pokelikeBotMode`). Set `localStorage.setItem("pokelikeBotAutoRestart", "0")` to make it stop after each run instead. It never clicks Hardcore and will not play a Hardcore tower run.
+Build the run around one carry, the starter (Aerodactyl by default):
 
-## Updating the extension manually
+- Picks relics for the carry: attack, healing and snowballing boosts rank highest. It replaces weaker relics
+  when a better one comes up after a boss.
+- Catches for passives (type traits), valued by how much each one helps the carry. For example, Speed passives
+  do little for a carry that is already fast. It rerolls catch cards.
+- Gives Move Tutors and the best held items to the carry, and lets legendaries join when they beat the
+  member they replace.
+- Plans each map around that map's boss and starts the next tower run by itself (Play Again, then
+  Resume Tower → Normal → the stage → Enter Tower).
 
-1. Download the latest version.
-2. Replace the old files with the new ones, or clone/pull the latest repository.
-3. Go to `chrome://extensions/`.
-4. Click the reload button on the extension card.
-5. Refresh Pokelike.
+### How it learns
+
+- A fight model that learns how much level, move power, type matchup, Speed and HP decide fights.
+- What each map node really gives (levels, move upgrades, HP lost, runs ended).
+- Which catches and items show up in runs that go further.
+- In the tower: which relics and passives show up in runs that beat more bosses.
+
+### Settings
+
+Set in the game tab's console, e.g. `localStorage.setItem("pokelikeBotRegion", "kanto")`.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `pokelikeBotRegion` | `johto` | Story region: `johto` or `kanto`. |
+| `pokelikeBotStarter` | random | Story starter, e.g. `Cyndaquil`. |
+| `pokelikeBotTowerStarter` | `Aerodactyl` | Tower starter. |
+| `pokelikeBotTowerStage` | `Kanto` | Tower stage to enter after a run ends. |
+| `pokelikeBotTargetBadges` | no limit | Stop after this many badges, e.g. `1`. |
+| `pokelikeBotAutoRestart` | on | `0`: stop after each run instead of starting the next. |
+| `pokelikeBotAutoCatch` | on | `0`: choose catches yourself. |
+| `pokelikeBotAutoItems` | on | `0`: choose and use items yourself. |
+| `pokelikeBotLearning` | on | `0`: fixed rules, no learned decisions. |
+| `pokelikeBotReroll` | on | `0`: never reroll the first story map. |
+
+`pokelikeBotMode` (`story`/`tower`) is set by the bot itself from the last run it saw.
+
+### Console commands
+
+On pokelike.xyz, `__pokelikeBot.<command>()`:
+
+| Command | |
+|---|---|
+| `status()`, `version` | What it is doing; its version. |
+| `start()`, `stop()` | Start or stop without the popup. |
+| `plan()` | Its view of the next gym or boss. |
+| `fights()`, `routes()`, `decisions()` | The stored logs. |
+| `clearFights()`, `clearRoutes()` | Clear those logs. |
+| `brain()`, `resetBrain()` | What story mode learned; forget it. |
+| `towerLearned()`, `resetTowerLearn()` | What tower mode learned; forget it. |
+| `towerSnapshot()` | The tower run in progress (carry, passives, relics, team). |
+| `relicGaps()` | Tower relics the bot has no score for yet. |
+
+## Files
+
+| File | |
+|---|---|
+| `manifest.json`, `service_worker.js` | Extension setup; injects the scripts below into the game tab. |
+| `popup.html`, `popup.js` | The popup. |
+| `bot_play.js`, `bot_brain.js`, `bot_stop.js` | The play bot, its learning model, and its off switch. |
+| `patch.js`, `unpatch.js` | Fast reset on/off. |
+| `shiny_hunt.js`, `shiny_stop.js`, `shiny_reset_counter.js`, `shiny_debug.js` | Shiny hunt, its off switch, counter reset, debug snapshot. |
+| `tests/` | Bot tests: `node tests/run-all.js` (see `tests/README.md`). |
 
 ## Troubleshooting
 
-### The extension does nothing
-
-- Make sure you are on `https://pokelike.xyz/`.
-- Make sure the extension is enabled in `chrome://extensions/`.
-- Refresh the Pokelike page after enabling the extension.
-
-### The shiny hunt does not start
-
-- Start a run first.
-- Wait until your starter is visible in the left **TEAM** panel.
-- Then enable **Auto shiny hunt**.
-
-### The extension is too fast or unstable
-
-Disable **Auto shiny hunt**, refresh the game, then enable it again after the run is stable.
-
-### A shiny is detected incorrectly
-
-Open the browser console with `F12`, check the extension logs, and report what was detected.
-
-## Privacy
-
-This extension does not collect, sell, or transmit personal data.
-
-It only uses browser local storage to remember extension settings such as whether the fast reset patch or shiny hunt mode is enabled.
+- **Nothing happens:** make sure you're on `https://pokelike.xyz/`, the extension is enabled, and refresh the tab.
+- **The bot stopped:** the badge in the bottom-left says why. If it says it doesn't know a screen, it has printed
+  that screen to the console (`F12` → Console).
+- **The shiny hunt doesn't start:** start a run first and wait until your starter shows in the TEAM panel.
 
 ## Credits
 
-Created by [nhansds](https://github.com/nhansds).
-
-Support the project on Ko-fi: [https://ko-fi.com/nhans](https://ko-fi.com/nhans)
+Original extension (fast reset and shiny hunt) by [nhansds](https://github.com/nhansds) —
+support them on [Ko-fi](https://ko-fi.com/nhans).
 
 ## Disclaimer
 
-This is an unofficial tool made for fun. Use it at your own discretion. The game may change at any time and break the extension.
+Unofficial, made for fun, use at your own discretion. The game can change at any time and break the extension.
