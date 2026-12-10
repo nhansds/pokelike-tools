@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = "0.5.3";
+  const VERSION = "0.5.4";
   const OPTIONS = {
     tickMs: 500,
     stuckMs: 25000,
@@ -2277,7 +2277,10 @@
         const wNext = h.weightRaw != null ? h.weightRaw : h.lead ? 1 : 0.4;
         const wLater = later.length ? laterW[h.idx] / wSum : wNext;
         const carry = m ? carryScore({ id: m.speciesId, name: m.name, baseStats: statsOf(m.speciesId) }) : 0;
-        const carryF = Math.max(0.4, Math.min(1.9, 1 + 0.35 * carry));
+        let carryF = Math.max(0.4, Math.min(1.9, 1 + 0.35 * carry));
+        // Tower: the carry fights most of every battle, so move upgrades go to it first (a run cleared a whole
+        // stage with Aerodactyl still on Rock Throw while backups got Earthquake).
+        if (isTower()) { const tc = towerCarry(); carryF *= tc && m === tc ? 3 : 0.6; }
         return { ...h, wNext, wLater, carry, weight: (0.5 * wNext + 0.5 * wLater) * carryF };
       });
     }
