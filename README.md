@@ -88,6 +88,13 @@ Settings (`localStorage` keys): `pokelikeBotStarter` (starter name), `pokelikeBo
 `pokelikeBotLearning` = `"0"` for fixed rules, `pokelikeBotAutoRestart` = `"0"` to start runs yourself,
 `pokelikeBotAutoCatch` = `"0"` to choose catches yourself, `pokelikeBotAutoItems` = `"0"` to choose and use items yourself.
 
+### Battle Tower (Normal)
+
+Start a Normal tower run yourself (pick the stage and starter), then turn the bot on. It plays the run:
+it plans each map around that map's boss (the region's three bosses are known from the start), picks relics
+that suit the team's types, prefers catches that complete trait tiers, and sets order and items before each boss.
+When the tower run ends it stops, so you choose the next run. It will not play a Hardcore tower run.
+
 ## Updating the extension manually
 
 1. Download the latest version.

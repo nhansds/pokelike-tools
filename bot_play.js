@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = "0.2.0";
+  const VERSION = "0.3.0";
   const OPTIONS = {
     tickMs: 500,
     stuckMs: 25000,
@@ -153,7 +153,7 @@
       const next = (boss && nodeFoes(boss, window.__pokelikeBrain)) || nextGym()?.team || [];
       next.forEach(f => out.push({ ...f, w: 1 }));
       const gyms = gymList().concat(eliteList());
-      const start = Math.min(Math.max(state.currentMap || 0, 0) + (atElite() ? state.eliteIndex || 0 : 0), Math.max(gyms.length - 1, 0));
+      const start = Math.min(gymStart(), Math.max(gyms.length - 1, 0));
       gyms.slice(start + 1, start + 3).forEach((g, k) => (g.team || []).forEach(f => out.push({ ...f, w: 0.5 / (1 + k) })));
     } catch (_) {}
     return out.filter(f => f && (f.types || []).length);
@@ -341,6 +341,7 @@
   }
   let warnedNoTypes = false;
   let elitePrepDone = null;
+  let towerRun = false;
   let chosenArranged = null; // node whose team order was already decided
   let lastArrange = null;    // { nodeId, text }: what the bot did with the order before this node (for the fight log)
 
@@ -1249,7 +1250,37 @@
 
   // ---- Catch decisions ----
   // Gym leaders for the current region mode (read-only game data), as { type, team: [{ types, level }] }.
+  // ---- Battle Tower ("endless mode" in the game's code) ----
+  const isTower = () => !!(state && state.isEndlessMode);
+  // The region's three bosses are known from the start (endlessState.currentRegion.trainers): name, type,
+  // level, move tier and species. Map k of the region ends with boss k.
+  function towerBosses() {
+    try {
+      if (!isTower() || typeof endlessState === "undefined" || !endlessState || !endlessState.currentRegion) return [];
+      return (endlessState.currentRegion.trainers || []).map(tr => ({
+        name: tr.archetype?.name || "boss", type: tr.archetype?.type || null, moveTier: tr.moveTier || 1, tower: true,
+        team: (tr.speciesIds || []).map((id, i) => {
+          const d = dexById(id);
+          return { speciesId: id, name: d?.name, types: d?.types || [], baseStats: d?.baseStats || null, level: Math.max(1, (tr.level || 1) + ((tr.levelOffsets || [])[i] || 0)), moveTier: tr.moveTier || 1 };
+        })
+      }));
+    } catch (_) { return []; }
+  }
+  const towerMapIndex = () => { try { return Math.max(0, endlessState.mapIndexInRegion || 0); } catch (_) { return 0; } };
+  // Index of the next "gym" in gymList().concat(eliteList()).
+  function gymStart() {
+    if (isTower()) return 0;
+    return Math.max(state.currentMap || 0, 0) + (atElite() ? state.eliteIndex || 0 : 0);
+  }
+  // In the tower the bot plays Normal runs only; Hardcore is left to the player.
+  function towerHardcore() {
+    if (!isTower()) return false;
+    if (state.towerHardcore || state.hardcoreMode || state.hardcore || state.nuzlockeMode) return true;
+    try { if (typeof endlessState !== "undefined" && endlessState && (endlessState.hardcore || endlessState.mode === "hard")) return true; } catch (_) {}
+    return false;
+  }
   function gymList() {
+    if (isTower()) return towerBosses().slice(towerMapIndex());
     try {
       // Plain name lookups (no eval), so the page's security policy can't block them.
       const list = state.gen6Mode ? (typeof KALOS_GYM_LEADERS !== "undefined" ? KALOS_GYM_LEADERS : null)
@@ -1263,6 +1294,7 @@
   }
   // Elite Four + Champion for the current region (read-only game data), fought back to back without healing.
   function eliteList() {
+    if (isTower()) return [];
     try {
       const list = state.gen6Mode ? (typeof KALOS_ELITE_4 !== "undefined" ? KALOS_ELITE_4 : null)
         : state.gen5Mode ? (typeof UNOVA_ELITE_4 !== "undefined" ? UNOVA_ELITE_4 : null)
@@ -1273,7 +1305,7 @@
       return (Array.isArray(list) ? list : []).map(g => ({ name: g.name, type: g.type, moveTier: 2, team: (g.team || []).map(m => ({ types: m.types || [], level: m.level, baseStats: m.baseStats || null, speciesId: m.speciesId, name: m.name })) }));
     } catch (_) { return []; }
   }
-  const atElite = () => (state.currentMap || 0) >= 8;
+  const atElite = () => !isTower() && (state.currentMap || 0) >= 8;
   // Johto Elite Four + Champion as seen in past fights (name, team), in the order fought. Until a run has
   // reached them, stand in with the last gym's team 8 levels up, so the bot still trains for something.
   const JOHTO_ELITE_KEY = "pokelikeBotEliteSeen_johto";
@@ -1297,6 +1329,7 @@
   // The gym leader at the end of the current map (null in modes whose gym list we can't read). On the Elite
   // Four map: every remaining Elite Four member and the Champion as one long team, since HP carries over.
   function nextGym() {
+    if (isTower()) return towerBosses()[towerMapIndex()] || null;
     if (atElite()) {
       const rest = eliteList().slice(state.eliteIndex || 0);
       if (rest.length) return { type: "Elite Four", moveTier: 2, elite: true, name: rest.map(e => e.name).join(", "), team: rest.flatMap(e => e.team.map(m => ({ ...m, moveTier: 2 }))) };
@@ -1338,6 +1371,74 @@
       }
       return { weight: role * matchup, tmTiers, vsGym: cur[i] };
     }) };
+  }
+
+  // ---- Tower traits and relics ----
+  // Each team member adds 1 to each of its types; every 2 points of a type is a trait tier (Fire T1 = +1 ATK
+  // stage at fight start, Flying T1 = +1 Speed, Bug T1 = 15% chance of an extra level, ...).
+  function teamTypeCounts(team) {
+    const c = {};
+    for (const m of team || []) for (const t of m?.types || []) c[t] = (c[t] || 0) + 1;
+    return c;
+  }
+  // Catch bonus in the tower: a type that reaches a new trait tier, and types our relics need.
+  function towerTraitBonus(types) {
+    if (!isTower()) return 0;
+    const c = teamTypeCounts(state.team);
+    let v = 0;
+    for (const t of types || []) {
+      const n = c[t] || 0;
+      if ((n + 1) % 2 === 0) v += 0.35; // completes a tier
+      else if (n > 0) v += 0.1;         // halfway to the next one
+    }
+    try {
+      const need = typeof PASSIVE_REQUIRED_TYPE !== "undefined" ? PASSIVE_REQUIRED_TYPE : {};
+      for (const r of state.passives || []) if (need[r.id] && (types || []).includes(need[r.id])) v += 0.15;
+    } catch (_) {}
+    return v;
+  }
+  // Rough worth of a relic for this team. Levels and raw damage matter most in auto-battles; type relics
+  // count by how much of the team has the type.
+  const RELIC_ARCH_W = { damage: 3, xp: 3, heal: 2.2, survive: 2.2, crit: 2, defense: 2, trait: 2, speed: 1.8, start: 1.8, onhit: 1.6, dodge: 1.6, ko: 1.5, stats: 1.5, drops: 1.5, eot: 1.4, status: 1.3, faint: 0.7, charm: 0.3 };
+  const RELIC_W = {
+    power_bracer: 4.5, post_combat_lvl: 3.5, lifesteal: 3, sturdy: 3, execute_dmg: 3, crit_overflow: 2.6, rand_start: 2.5,
+    half_twice: 2.4, ko_maxhp: 2.4, rand_boost: 2.4, bug_relevel: 3.2, exp_share: 3.2, all_half: 0.3, iron_ball: -5,
+    shiny_rate: 0.2, legend_catch: 0.3, oval_charm: 0.3,
+    ec_boost_levels: 6, ec_catch_level: 2.2 // tower run buffs: Power Surge (+10 levels now), Veteran Scout
+  };
+  function relicValue(r) {
+    if (!r) return 1;
+    const id = r.id;
+    const team = (state.team || []).filter(Boolean);
+    const n = Math.max(1, team.length);
+    const cnt = teamTypeCounts(team);
+    let arch = null, need = null, syn = [];
+    try { arch = (typeof PASSIVE_ARCHETYPE !== "undefined" && PASSIVE_ARCHETYPE[id]) || null; } catch (_) {}
+    try { need = (typeof PASSIVE_REQUIRED_TYPE !== "undefined" && PASSIVE_REQUIRED_TYPE[id]) || null; } catch (_) {}
+    try { syn = (typeof PASSIVE_SYNERGY_TYPES !== "undefined" && PASSIVE_SYNERGY_TYPES[id]) || []; } catch (_) {}
+    let base = RELIC_W[id] ?? RELIC_ARCH_W[arch] ?? 1.5;
+    if (r.curse) base = Math.min(base, -3);
+    if (id === "dmg_cap") base = 0.6 * Object.keys(cnt).length;
+    if (id === "no_item_buff") base = 0.5 * team.filter(m => !m.heldItem).length;
+    if (/^shiny_/.test(id) && id !== "shiny_rate") base = 1.5 * team.filter(m => m.isShiny).length;
+    if (/^legend_/.test(id) && id !== "legend_catch") base = 1.5 * team.filter(m => { try { return LEGENDARY_ID_SET.has(m.speciesId); } catch (_) { return false; } }).length;
+    let fit = 1;
+    if (need) fit = 0.3 + 0.9 * (cnt[need] || 0) / n;
+    else if (syn.length) fit = 0.6 + 0.6 * Math.max(...syn.map(t => (cnt[t] || 0) / n));
+    return base * fit;
+  }
+  // Which relic (or run buff) a card shows: by name, then by the start of its description.
+  function relicOfCard(el) {
+    const name = norm(el.querySelector(".item-name")?.innerText || "");
+    const text = norm(el.innerText).toLowerCase();
+    if (!name) return null;
+    let pool = [];
+    try { pool = pool.concat(PASSIVE_ITEM_POOL || []); } catch (_) {}
+    try { pool = pool.concat(ENDLESS_RUN_BUFFS || []); } catch (_) {}
+    const same = pool.filter(p => p && p.name === name);
+    if (same.length <= 1) return same[0] || { id: null, name };
+    const byDesc = same.filter(p => p.desc && text.includes(norm(p.desc).toLowerCase().slice(0, 24)));
+    return (byDesc.find(p => !p.retired) || byDesc[0] || same.find(p => !p.retired) || same[0]);
   }
 
   let dexByName = null;
@@ -1417,7 +1518,7 @@
   }
   function gymsAndNext() {
     const gyms = gymList().concat(eliteList());
-    const next = Math.min(Math.max(state.currentMap || 0, 0) + (atElite() ? state.eliteIndex || 0 : 0), Math.max(gyms.length - 1, 0));
+    const next = Math.min(gymStart(), Math.max(gyms.length - 1, 0));
     return { gyms, next };
   }
   // What a team member is worth to the team (the catch score it would get if the rest of the team caught it).
@@ -1741,7 +1842,7 @@
     function tutorWeights(usable) {
       const team = (state.team || []).filter(Boolean);
       const gyms = gymList().concat(eliteList());
-      const start = Math.min(Math.max(state.currentMap || 0, 0) + (atElite() ? state.eliteIndex || 0 : 0), Math.max(gyms.length - 1, 0));
+      const start = Math.min(gymStart(), Math.max(gyms.length - 1, 0));
       const later = gyms.slice(start + 1, start + 4).map(g => (g.team && g.team.length ? g.team : [{ types: [g.type], level: (team[0]?.level || 20) + 5 }]));
       const laterW = team.map(() => 0);
       later.forEach((foes, k) => {
@@ -1947,6 +2048,38 @@
     // Catch screen: catch the Pokemon that helps the run most. Free while the team has room (< 6);
     // with a full team it flees instead, because a catch would open the replace-a-member screen.
     let caughtAt = 0;
+    // Relic screen (#passive-choices): pick the relic that suits the team best. When the relic slots are full the
+    // same screen lists the relics we own (click one to drop it for the new one) and a skip button.
+    let relicClickedAt = 0;
+    function handlePassiveScreen() {
+      if (Date.now() - relicClickedAt < 1500) return "relic: picking...";
+      const root = document.getElementById("passive-choices") || document.getElementById("passive-screen");
+      if (!root) return null;
+      const all = [...root.children].filter(visible);
+      const skip = all.find(el => /choice-skip-cell/.test(el.className)) || findButtonAnywhere(/^\s*(skip|no thanks|decline)\b/i);
+      const cards = all.filter(el => el !== skip && el.querySelector(".item-name")).map(el => {
+        const r = relicOfCard(el);
+        return { el, r, name: r?.name || norm(el.querySelector(".item-name").innerText), v: relicValue(r) };
+      });
+      if (!cards.length) return skip ? null : "relic: loading";
+      const owned = new Set((state.passives || []).map(p => p.id));
+      const mine = cards.filter(c => c.r?.id && owned.has(c.r.id));
+      const click = (el, what) => { relicClickedAt = Date.now(); lastActionAt = Date.now(); clickEl(el); return what; };
+      if (mine.length) {
+        // Replace mode: the one card that isn't ours is the new relic.
+        const offer = cards.find(c => !mine.includes(c));
+        const worst = mine.filter(c => !c.r?.curse).sort((a, b) => a.v - b.v)[0];
+        console.log(`[Pokelike Bot] relic slots full -> new ${offer ? offer.name + " " + offer.v.toFixed(2) : "?"} vs ` + mine.map(c => `${c.name} ${c.v.toFixed(2)}`).join(" | "));
+        if (offer && worst && offer.v > worst.v + 0.5) return click(worst.el, `relic: dropped ${worst.name} for ${offer.name}`);
+        if (skip) return click(skip, `relic: kept ours, skipped ${offer ? offer.name : "the new one"}`);
+        return "relic: waiting for you";
+      }
+      const ranked = cards.slice().sort((a, b) => b.v - a.v);
+      console.log(`[Pokelike Bot] relic -> ` + ranked.map(c => `${c.name}${c.r?.id ? " (" + c.r.id + ")" : ""} ${c.v.toFixed(2)}`).join(" | ") + ` => ${ranked[0].v > 0 || !skip ? ranked[0].name : "skip"}`);
+      if (ranked[0].v <= 0 && skip) return click(skip, "relic: none worth it, skipped");
+      return click(ranked[0].el, `relic: ${ranked[0].name}`);
+    }
+
     function handleCatchScreen() {
       const b = window.__pokelikeBrain;
       if (localStorage.getItem(AUTO_CATCH_KEY) === "0" || !b) return "waiting for you (catch)";
@@ -1965,7 +2098,7 @@
         let best = null;
         for (const c of cards) for (let i = 0; i < team6.length; i++) {
           const rest = rows.filter((_, k) => k !== i);
-          const v = b.scoreCatch(c, rest, gyms, next, typeMult).score - REPLACE_PER_LEVEL * Math.max(0, (team6[i].level || 5) - c.level);
+          const v = b.scoreCatch(c, rest, gyms, next, typeMult).score + towerTraitBonus(c.types) - REPLACE_PER_LEVEL * Math.max(0, (team6[i].level || 5) - c.level);
           const gain = v - keepValue(i);
           if (!best || gain > best.gain) best = { c, i, v, gain };
         }
@@ -1982,10 +2115,10 @@
       }
       const team = (state.team || []).filter(Boolean).map(m => ({ name: m.name, types: m.types || [], level: m.level, bst: finalBst(m.speciesId) }));
       const gyms = gymList().concat(eliteList()); // the Elite Four and the Champion count as later "gyms"
-      const next = Math.min(Math.max(state.currentMap || 0, 0) + (atElite() ? state.eliteIndex || 0 : 0), Math.max(gyms.length - 1, 0));
-      const ranked = cards.map(c => ({ c, r: b.scoreCatch(c, team, gyms, next, typeMult) })).sort((x, y) => y.r.score - x.r.score);
+      const next = Math.min(gymStart(), Math.max(gyms.length - 1, 0));
+      const ranked = cards.map(c => { const r = b.scoreCatch(c, team, gyms, next, typeMult); const tb = towerTraitBonus(c.types); return { c, r: { ...r, score: r.score + tb, traits: tb } }; }).sort((x, y) => y.r.score - x.r.score);
       console.log(`[Pokelike Bot] catch (next gym: ${gyms[next]?.type || "?"}) -> ` + ranked.map(({ c, r }) =>
-        `${c.name} [${c.types.join("/")}] ${r.score.toFixed(2)} (carry ${(r.carry || 0).toFixed(2)}, potential ${r.potential.toFixed(2)}, coverage ${r.coverage.toFixed(2)}, defense ${r.defense.toFixed(2)}, learned ${r.learned.toFixed(2)})`).join(" | ") + ` => ${ranked[0].c.name}`);
+        `${c.name} [${c.types.join("/")}] ${r.score.toFixed(2)} (carry ${(r.carry || 0).toFixed(2)}, potential ${r.potential.toFixed(2)}, coverage ${r.coverage.toFixed(2)}, defense ${r.defense.toFixed(2)}, learned ${r.learned.toFixed(2)}${r.traits ? `, traits ${r.traits.toFixed(2)}` : ""})`).join(" | ") + ` => ${ranked[0].c.name}`);
       const best = ranked[0];
       caughtAt = Date.now(); lastActionAt = Date.now();
       clickEl(best.c.el);
@@ -2103,6 +2236,11 @@
       }
 
       if (screen === "win-screen") return halt("run won");
+      if (hasState && isTower()) towerRun = true;
+      else if (hasState && screen === "map-screen") towerRun = false;
+      if (hasState && towerHardcore()) return halt("this is a Hardcore tower run - the bot only plays Normal tower runs");
+      // The bot doesn't start tower runs itself: when one ends, stop and leave the next start to the player.
+      if (screen === "gameover-screen" && towerRun) { towerRun = false; return halt("tower run over - start the next one and turn the bot back on"); }
       if (screen === "title-screen" || screen === "trainer-screen") {
         if (localStorage.getItem(AUTO_KEY) === "0") { note = "waiting for you to start a run"; return badge(`Bot on - ${note}`); }
         if (defeats >= OPTIONS.maxAutoRuns) return halt(`${defeats} runs in a row ended before reaching the map, stopping`);
@@ -2227,13 +2365,26 @@
         if (cont) { lastActionAt = Date.now(); clickEl(cont); note = `run ended: ${norm(cont.innerText).slice(0, 20) || "continue"}`; }
         else if (idleFor > 3000) return learn(screen);
         else note = "run ended: looking for continue";
+      } else if (screen === "passive-screen") {
+        const r = handlePassiveScreen();
+        if (r) note = r;
+        else { const did = act(screen); if (did) { lastActionAt = Date.now(); note = `relic: ${did}`; } else if (idleFor > 4000) return learn(screen); else note = "relic: looking"; }
       } else if (screen === "trade-screen") {
         note = handleTradeScreen(idleFor);
         if (note === "learn") return learn(screen);
       } else if (screen === "elite-prep-screen") {
         // Before an Elite Four fight: put the best answer to this opponent in front, then press the fight button.
-        const foe = eliteList()[state.eliteIndex || 0];
-        const key = `${state.runSeed}:${state.eliteIndex || 0}`;
+        const foe = isTower() ? nextGym() : eliteList()[state.eliteIndex || 0];
+        const key = isTower() ? `${state.runSeed}:tower:${(() => { try { return `${endlessState.stageNumber}-${endlessState.regionNumber}-${endlessState.mapIndexInRegion}`; } catch (_) { return "?"; } })()}` : `${state.runSeed}:${state.eliteIndex || 0}`;
+        if (foe && elitePrepDone !== key && isTower()) {
+          // Tower boss: one fight, HP comes back at the next map. Best items and order for this team.
+          elitePrepDone = key;
+          const tFoes = foe.team.map(f => ({ ...f }));
+          let changed = false;
+          try { changed = arrangeItemsFor(tFoes, `${foe.name} (${foe.type})`); } catch (e) { console.warn("[Pokelike Bot] item swap error", e); }
+          try { changed = arrangeFor(tFoes, `${foe.name} (${foe.type})`) || changed; } catch (e) { console.warn("[Pokelike Bot] order error", e); }
+          if (changed) { lastActionAt = Date.now(); note = `tower boss prep: lead ${state.team[0]?.name}`; return; }
+        }
         if (foe && elitePrepDone !== key) {
           elitePrepDone = key;
           let changed = false;

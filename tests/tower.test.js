@@ -1,0 +1,85 @@
+// Battle Tower ("endless mode") scenarios: bosses as gyms, relic picks, trait-aware catches.
+// Run: node tests/tower.test.js
+const { test, run } = require("./harness");
+
+// A tower region like the one seen in a real run: Erika (Grass) L7, Misty (Water) L18, Flint (Fire) L24.
+const tower = (page, extra = {}) => page.evaluate(extra => {
+  state.isEndlessMode = true; state.currentMap = 2; state.badges = 0;
+  window.endlessState = { active: true, stageNumber: 1, regionNumber: 1, mapIndexInRegion: extra.mapIdx || 0, currentRegion: { trainers: [
+    { archetype: { name: "Erika", type: "Grass" }, level: 7, moveTier: 1, speciesIds: [1, 2], levelOffsets: [0, 1] },
+    { archetype: { name: "Misty", type: "Water" }, level: 18, moveTier: 1, speciesIds: [120, 8], levelOffsets: [0, 1] },
+    { archetype: { name: "Flint", type: "Fire" }, level: 24, moveTier: 2, speciesIds: [77, 59, 5], levelOffsets: [0, 1, 2] },
+  ] } };
+  window.PASSIVE_ITEM_POOL = [
+    { id: "power_bracer", name: "Power Bracer", desc: "Your Pokémon deal +20% damage with their attacks." },
+    { id: "flying_speed", name: "Sky Plate", desc: "Your Flying Pokémon deal bonus damage when faster than the target." },
+    { id: "fire_start_atk", name: "Flame Plate", desc: "At fight start the Fire trait triggers a second time." },
+    { id: "fire_amp", name: "Flame Plate", retired: true, desc: "Fire Pokémon deal +10% damage per positive ATK stage" },
+    { id: "all_half", name: "Lax Incense", desc: "Your Pokémon deal −50% damage and take −50% damage." },
+    { id: "iron_ball", name: "Iron Ball", curse: true, desc: "Cursed relic." },
+  ];
+  window.PASSIVE_REQUIRED_TYPE = { flying_speed: "Flying", fire_start_atk: "Fire", fire_amp: "Fire" };
+  window.PASSIVE_SYNERGY_TYPES = { power_bracer: [], flying_speed: ["Flying"], fire_start_atk: ["Fire"], all_half: ["Poison", "Grass", "Rock"] };
+  window.PASSIVE_ARCHETYPE = { power_bracer: "damage", fire_start_atk: "trait", flying_speed: "speed", all_half: "defense" };
+  window.ENDLESS_RUN_BUFFS = [{ id: "ec_boost_levels", name: "Power Surge", desc: "Your current Pokémon gain +10 levels right now." }];
+}, extra);
+
+test("Tower: the next 'gym' is this map's boss, with its species and levels", async (page, check) => {
+  await tower(page);
+  const r = await page.evaluate(() => ({ g: __t.gymList().map(g => g.name), start: __t.gymStart(), team: __t.gymList()[0].team.map(m => `${m.name} L${m.level}`) }));
+  check(r.g.join(",") === "Erika,Misty,Flint" && r.start === 0 && r.team.join(",") === "Bulbasaur L7,Ivysaur L8", JSON.stringify(r));
+});
+
+test("Tower: on the region's second map the boss is Misty (not a story gym from currentMap)", async (page, check) => {
+  await tower(page, { mapIdx: 1 });
+  const r = await page.evaluate(() => { window.GYM_LEADERS = [{ type: "Rock", team: [foe(74, 12)] }, { type: "Water", team: [foe(120, 18)] }, { type: "Electric", team: [foe(100, 24)] }];
+    return __t.gymList().map(g => g.name); });
+  check(r.join(",") === "Misty,Flint", JSON.stringify(r));
+});
+
+test("Tower: the boss node fights the tower boss's team", async (page, check) => {
+  await tower(page, { mapIdx: 2 });
+  const r = await page.evaluate(() => { state.team = [mon(8, 25, 1, 1)]; buildMap([["battle"]], 24); const boss = Object.values(state.map.nodes).find(n => n.type === "boss");
+    return (__t.nodeFoes(boss, window.__pokelikeBrain) || []).map(f => `${f.name} L${f.level} t${f.moveTier}`); });
+  check(r.join(",") === "Ponyta L24 t2,Arcanine L25 t2,Charmeleon L26 t2", JSON.stringify(r));
+});
+
+test("Tower: the first-map reroll never runs in the tower", async (page, check) => {
+  await tower(page);
+  const r = await page.evaluate(() => { state.currentMap = 0; state.team = [mon(4, 5, 1, 0)]; buildMap([["item"]], 8); return __t.maybeRerollMap0(window.__pokelikeBrain); });
+  check(r === null, String(r));
+});
+
+test("Relics: a Flying team values Sky Plate over a Fire relic; Power Bracer beats both; curses and Lax Incense are low", async (page, check) => {
+  await tower(page);
+  const r = await page.evaluate(() => {
+    state.team = [mon(17, 10, 1, 0), mon(12, 9, 1, 0)];
+    const v = id => __t.relicValue(PASSIVE_ITEM_POOL.find(p => p.id === id));
+    return { bracer: v("power_bracer"), sky: v("flying_speed"), fire: v("fire_start_atk"), lax: v("all_half"), ball: v("iron_ball") };
+  });
+  check(r.bracer > r.sky && r.sky > r.fire && r.lax < 1 && r.ball < 0, JSON.stringify(r));
+});
+
+test("Relics: cards are matched by name, and same-name relics by description", async (page, check) => {
+  await tower(page);
+  const r = await page.evaluate(() => {
+    const card = (name, desc) => { const d = document.createElement("div"); d.innerHTML = `<div class="item-name">${name}</div><div>${desc}</div>`; document.body.appendChild(d); return d; };
+    return [__t.relicOfCard(card("Flame Plate", "At fight start the Fire trait triggers a second time.")).id,
+            __t.relicOfCard(card("Power Surge", "Your current Pokémon gain +10 levels right now.")).id,
+            __t.relicOfCard(card("Power Bracer", "x")).id];
+  });
+  check(r.join(",") === "fire_start_atk,ec_boost_levels,power_bracer", r.join(","));
+});
+
+test("Traits: in the tower a catch that completes a trait tier gets a bonus; none in story mode", async (page, check) => {
+  await tower(page);
+  const r = await page.evaluate(() => {
+    state.team = [mon(4, 10, 1, 0), mon(25, 10, 1, 0)]; // Fire 1, Electric 1
+    const t = { fire: __t.towerTraitBonus(["Fire"]), water: __t.towerTraitBonus(["Water"]) };
+    state.isEndlessMode = false; t.story = __t.towerTraitBonus(["Fire"]);
+    return t;
+  });
+  check(r.fire > r.water && r.story === 0, JSON.stringify(r));
+});
+
+run();
