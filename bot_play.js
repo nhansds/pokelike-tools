@@ -889,6 +889,7 @@
   // Getting through Silver is worth 0.6 of a badge on top of his levels and heal: runs that miss him fall
   // behind on levels for every gym after. With this the bot fights him whenever it wins about 60%+ of the time.
   const SILVER_GOAL = 0.6;
+  const NEXT_HP_W = 0.08, NEXT_HP_W_SILVER = 0.5; // value of HP left after the gym, per badge
   // Cap on a fight's win chance from the simulation. With real foe stats (gyms, trainers' species, Silver)
   // the simulation is trusted fully. With guessed stats (wild Pokemon) it only vetoes: when it says we lose,
   // e.g. a lone Pokemon at 8% HP, the fight is no longer "safe" whatever the averaged model says.
@@ -955,7 +956,12 @@
         // Arriving hurt makes the gym less sure than the averaged model says (bosses hit hard): cap it.
         const pB = Math.min(pBoss, 1 - 0.2 * (1 - acc.h));
         const later = Math.min(3.5, P.perLevel * acc.lv + P.perTier * acc.tiers + P.perMember * acc.members);
-        return { u: acc.surv * (P.death * pB + P.carry * later) + acc.bias, pBoss: pB, surv: acc.surv, lv: acc.lv, h: acc.h, tiers: acc.tiers, members: acc.members, items: acc.items, path: acc.path.concat(n.type) };
+        // The game does not heal after a gym: the next map starts with the HP the gym leaves. In Johto the
+        // next map after an even one has Silver, and a team that starts it hurt has to skip him (no center
+        // before him on most maps), so HP left after the gym is worth more there.
+        const hpAfter = Math.max(0, acc.h + Math.min(0, (P.expected("boss") || {}).dHp || -0.2));
+        const nextHpW = state.gen2Mode && (state.currentMap || 0) % 2 === 0 && (state.currentMap || 0) < 8 ? NEXT_HP_W_SILVER : NEXT_HP_W;
+        return { u: acc.surv * (P.death * pB * (1 + nextHpW * hpAfter) + P.carry * later) + acc.bias, pBoss: pB, surv: acc.surv, lv: acc.lv, h: acc.h, tiers: acc.tiers, members: acc.members, items: acc.items, path: acc.path.concat(n.type) };
       }
       const a = { ...acc, path: acc.path.concat(n.type) };
       const key = P.nodeKey(n.type, ctx.canTm);
