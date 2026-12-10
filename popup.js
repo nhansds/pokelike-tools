@@ -23,7 +23,7 @@ function shortReport(d,since){
     if(boring){easy++;continue}
     const where=f.tower?`T${f.tower.at}`:`m${f.map}`;
     const tc=f.towerCheck;
-    const ctx=(f.tower&&(f.boss||f.result!=="win")?` | carry ${f.tower.carry}, traits ${f.tower.traits||"-"}, relics ${(f.tower.relics||[]).join("/")||"-"}`:"")
+    const ctx=(f.tower&&(f.boss||f.result!=="win")?` | carry ${f.tower.carry}, traits ${f.tower.traits||"-"}, relics ${(f.tower.relics||[]).join(", ")||"-"}`:"")
       +(tc?` | tower said ${tc.expected} (of ${tc.bosses}, map ${tc.mapIndex}, currentMap ${tc.currentMap}, node ${tc.nodeMapIndex}, stage ${tc.endlessStage}, cleared ${tc.mapsCleared}, active ${tc.active}, args ${tc.args})`:"");
     out.push(`${hhmm(f.t)} ${where} ${f.node}${f.label?":"+f.label:""} ${f.result.toUpperCase()} pred${pc(f.pWin)}${f.simP!=null?" sim"+pc(f.simP):""} | foe: ${(f.enemy||[]).map(mon).join(", ")} | us: ${(f.mine||[]).map(mon).join(", ")}${f.mineAfter?" | after: "+f.mineAfter.join(", "):""}${f.order?" | "+f.order:""}${ctx}`);
   }
@@ -35,7 +35,7 @@ function shortReport(d,since){
     if(x.kind==="reroll")continue;
     if(x.kind==="catch"){catches++;continue}
     const at=x.tower?`T${x.tower}`:`m${x.map}`;
-    if(x.kind==="tower-end"){out.push(`${hhmm(x.t)} TOWER RUN ${x.chose.toUpperCase()} at ${x.at}${x.bosses!=null?`, ${x.bosses} bosses`:""} | team ${(x.team||[]).join(" / ")} | relics ${(x.relics||[]).join("/")||"-"} | traits ${x.traits||"-"} | last fight ${x.lastFight||"?"}`);continue}
+    if(x.kind==="tower-end"){out.push(`${hhmm(x.t)} TOWER RUN ${x.chose.toUpperCase()} at ${x.at}${x.bosses!=null?`, ${x.bosses} bosses`:""} | team ${(x.team||[]).join(" / ")} | relics ${(x.relics||[]).join(", ")||"-"} | traits ${x.traits||"-"} | last fight ${x.lastFight||"?"}`);continue}
     out.push(`${hhmm(x.t)} ${at} ${x.kind}: ${(x.options||[]).map(o=>`${o.n} ${o.v}`).join(" | ")} => ${x.chose}${x.rerolls?` (${x.rerolls} rerolls)`:""}`);
   }
   if(catches)out.push(`(+${catches} catches not shown)`);
@@ -52,6 +52,9 @@ function shortReport(d,since){
       out.push(`  m${r.map} hp${r.hp} fainted${r.fainted} gym${r.gymWin}/${r.gymWinHealed} ${r.why}: chose ${c.type||r.chose}${c.trainer?":"+c.trainer:""} win${c.win??""} badge${c.badge??""} path ${c.path||""}${alts?" | alt: "+alts:""}`);
     }
   }
+  // The tower run in progress: where it is and what it is built from (relics with the bot's scores).
+  const tn=d.towerNow;
+  if(tn) out.push(`TOWER NOW at ${tn.at}, ${tn.cleared} bosses beaten | carry ${tn.carry||"-"} | traits ${tn.traits||"-"} | relics ${(tn.relics||[]).join(", ")||"-"} | team ${(tn.team||[]).join(" / ")}`);
   // Tower learning summary: what the bot has learned by itself, so the whole log rarely needs pasting.
   const tl=d.towerLearn;
   if(tl&&tl.runs){

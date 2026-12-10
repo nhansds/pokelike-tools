@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = "0.5.0";
+  const VERSION = "0.5.1";
   const OPTIONS = {
     tickMs: 500,
     stuckMs: 25000,
@@ -2059,7 +2059,7 @@
     return {
       at: towerWhere(),
       carry: towerCarry()?.name || null,
-      relics: (state.passives || []).map(p => p.name || p.id),
+      relics: (state.passives || []).map(p => { let v = null; try { v = relicValue(p); } catch (_) {} return `${p.name || p.id}${v != null ? " " + (+v.toFixed(1)) : ""}`; }),
       traits: Object.entries(tiers).filter(([, v]) => v > 0).map(([k, v]) => `${k}${v}`).join(" ")
     };
   }
@@ -2959,6 +2959,13 @@
       clearFights() { window.__pokelikeBotFights = []; localStorage.removeItem(FIGHTS_KEY); localStorage.removeItem(DECISIONS_KEY); },
       towerLearned() { const d = towerLearn(); return { runs: d.runs, avgBosses: d.runs ? +(d.prog / d.runs).toFixed(2) : 0, relics: Object.fromEntries(Object.keys(d.relics).map(k => [k, +towerLearned("relics", k).toFixed(2)])), traits: Object.fromEntries(Object.keys(d.traits).map(k => [k, +towerLearned("traits", k).toFixed(2)])) }; },
       resetTowerLearn() { localStorage.removeItem(TOWER_LEARN_KEY); },
+      // The current tower run at a glance (for the copied log): where, carry, team, traits, relics with scores.
+      towerSnapshot() {
+        if (typeof state !== "object" || !state || !isTower()) return null;
+        const t = towerTag();
+        return { ...t, cleared: Number(state.endlessMapsCleared) || 0, seed: state.runSeed,
+          team: (state.team || []).filter(Boolean).map(m => `${m.name} L${m.level}${m.isShiny ? "*" : ""}${m.heldItem ? " @" + (m.heldItem.name || m.heldItem.id) : ""}`) };
+      },
       // Relics in the game's pool that have no hand-set score here (they get a rough guess by category).
       // Copies "id | name | types | description" lines to the clipboard.
       relicGaps() {
