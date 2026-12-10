@@ -465,6 +465,20 @@ test("Catch nodes in the tower: catches already taken on this map lower the next
   check(r.after2 < r.fresh / 3 && r.path === 0, JSON.stringify(r));
 });
 
+test("Catch nodes in the tower: behind on levels for the next boss, catches count less (levels first)", async (page, check) => {
+  await tower(page, { mapIdx: 2 });                                // next boss Flint L24-26
+  const r = await page.evaluate(() => {
+    const c = mon(142, 30, 1, 1); c._isStarter = true;
+    const team = lvl => { c.level = lvl; state.team = [c, mon(16, lvl, 1, 1), mon(81, lvl, 1, 1)]; };
+    team(30); const ahead = [__t.levelNeedFactor(), __t.towerCatchNodeValue(0)];
+    team(21); const gap5 = [__t.levelNeedFactor(), __t.towerCatchNodeValue(0)];
+    team(10); const far = __t.levelNeedFactor();
+    c.level = 10; state.team = [c]; const alone = __t.levelNeedFactor();
+    return { ahead, gap5, far, alone };
+  });
+  check(r.ahead[0] === 1 && Math.abs(r.gap5[0] - 0.6) < 1e-9 && r.gap5[1] < r.ahead[1] && r.far === 0.15 && r.alone === 0.3, JSON.stringify(r));
+});
+
 test("Tower lead: the carry leads even with a type disadvantage", async (page, check) => {
   await tower(page);
   const r = await page.evaluate(() => {

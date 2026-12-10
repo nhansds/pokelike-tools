@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = "0.5.24";
+  const VERSION = "0.5.25";
   const OPTIONS = {
     tickMs: 500,
     stuckMs: 25000,
@@ -1718,7 +1718,21 @@
     // The route is re-planned at every node, so catches already taken on this map count too: without them each
     // new catch looked like the first one again and the bot walked from catch to catch skipping the trainers.
     const done = Object.values(state.map?.nodes || {}).filter(n => n && n.visited && n.type === "catch").length;
-    return ev * full * Math.pow(0.5, (catchesBefore || 0) + done);
+    return ev * full * Math.pow(0.5, (catchesBefore || 0) + done) * levelNeedFactor();
+  }
+  // Behind on levels for the next boss, levels come first: a catch gives no levels, a trainer does. The further
+  // the carry is below the boss team's top level, the less a catch node counts (-8% a level, down to 15%;
+  // 30% with 2 or fewer team members, who still need a team for the traits).
+  function levelNeedFactor() {
+    try {
+      const g = nextGym(), foes = g && g.team && g.team.length ? g.team : null;
+      const carry = towerCarry();
+      if (!foes || !carry) return 1;
+      const gap = Math.max(...foes.map(f => f.level || 0)) - (carry.level || 1);
+      if (gap <= 0) return 1;
+      const floor = (state.team || []).length <= 2 ? 0.3 : 0.15;
+      return Math.max(floor, 1 - 0.08 * gap);
+    } catch (_) { return 1; }
   }
   // Rough worth of a relic for this team. Levels and raw damage matter most in auto-battles; type relics
   // count by how much of the team has the type.
