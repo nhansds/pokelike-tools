@@ -155,4 +155,32 @@ test("Catch cards: reads the game's trait line under each card (wrapped or flat 
   check(ok, JSON.stringify(r));
 });
 
+test("Catch reroll: rerolls the weak cards (never the best), then catches the best offer", async (page, check) => {
+  await tower(page);
+  await page.evaluate(() => {
+    const carry = mon(142, 12, 1, 0); carry._isStarter = true; state.team = [carry];
+    state.currentNode = { id: "n1_0" }; state.runSeed = 7;
+    document.getElementById("catch-screen")?.remove();
+    const scr = document.createElement("div"); scr.id = "catch-screen"; document.body.appendChild(scr);
+    window.log = []; window.caught = null;
+    // each slot rerolls through a list of species
+    const next = { 0: [16, 6], 1: [88, 65], 2: [74, 95] };
+    const card = (slot, id) => {
+      const w = document.createElement("div"); w.className = "slot";
+      const d = window.__POKEDEX__[id];
+      w.innerHTML = `<div class="poke-card" style="cursor:pointer"><div class="poke-name">${d.name}</div><div class="poke-level">Lv. 12</div><div class="poke-types">${d.types.map(x => `<span class="type-badge">${x}</span>`).join("")}</div></div><div>1/2 ${d.types[0].toUpperCase()} something</div><button class="reroll">Reroll</button>`;
+      w.querySelector(".poke-card").onclick = () => { window.caught = d.name; };
+      w.querySelector("button").onclick = () => { const n = next[slot].shift(); window.log.push(`${d.name}->${n ? window.__POKEDEX__[n].name : "none"}`); if (n) w.replaceWith(card(slot, n)); else w.querySelector("button").disabled = true; };
+      return w;
+    };
+    [[0, 25], [1, 7], [2, 92]].forEach(([s, id]) => scr.appendChild(card(s, id)));
+    const skip = document.createElement("button"); skip.textContent = "Skip (flee)"; scr.appendChild(skip);
+    window._currentScreenId = "catch-screen";
+    window.__bt = __t.createBot(); window.__bt.start();
+  });
+  await page.waitForTimeout(12000);
+  const r = await page.evaluate(() => ({ log: window.log, caught: window.caught, st: window.__bt.status(), badge: document.getElementById("pokelike-bot-badge")?.innerText }));
+  check(r.log.length >= 2 && !!r.caught && r.log.every(x => !x.startsWith(r.caught)), JSON.stringify(r));
+});
+
 run();

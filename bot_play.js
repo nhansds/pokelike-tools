@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = "0.3.5";
+  const VERSION = "0.3.6";
   const OPTIONS = {
     tickMs: 500,
     stuckMs: 25000,
@@ -346,6 +346,7 @@
   let warnedNoTypes = false;
   let elitePrepDone = null;
   let towerRun = false;
+  const REROLL_MAX_PER_CARD = 3, REROLL_MAX_PER_NODE = 6; // safety caps in case rerolls are unlimited
   let chosenArranged = null; // node whose team order was already decided
   let lastArrange = null;    // { nodeId, text }: what the bot did with the order before this node (for the fight log)
 
@@ -1415,6 +1416,22 @@
     while ((m = re.exec(text))) out.push({ type: cap(m[3]), have: +m[1], next: +m[2], tier: m[4] ? +m[4] : 0, isNew: !!m[5] });
     return out.length ? out : null;
   }
+  // The REROLL button that belongs to a catch card (it follows the card, before the next card). Null if there is
+  // none or it is used up / disabled.
+  function cardRerollBtn(el) {
+    const look = start => {
+      for (let n = start.nextElementSibling; n; n = n.nextElementSibling) {
+        if (n.matches(".poke-card") || n.querySelector(".poke-card")) break;
+        const btn = [n, ...n.querySelectorAll("button,[role='button']")].find(x => /^\s*re-?roll\b/i.test(norm(x.innerText)) && x.matches("button,[role='button'],[onclick]"));
+        if (btn) return btn;
+      }
+      return null;
+    };
+    let btn = look(el);
+    if (!btn && el.parentElement && !el.parentElement.matches("#catch-screen")) btn = look(el.parentElement);
+    if (!btn || btn.disabled || /disabled|used/i.test(btn.className) || !visible(btn) || Number(getComputedStyle(btn).opacity) < 0.6) return null;
+    return btn;
+  }
   // Catch bonus in the tower: a type that reaches a new trait tier, a type the carry has (its traits grow
   // stronger), and types our relics need. Uses the card's trait line when there is one, else counts types.
   function towerTraitBonus(types, info) {
@@ -2193,10 +2210,31 @@
       return click(ranked[0].el, `relic: ${ranked[0].name}`);
     }
 
+    // Rerolling a catch card costs nothing, so reroll every card that isn't the best one (the best is kept), a few
+    // times per catch node, before choosing. Returns a note if it rerolled, else null.
+    let rerollAt = 0, rerollKey = null, rerollCount = {};
+    function tryReroll(cards, scoreOf) {
+      const key = `${state.runSeed}:${state.currentNode?.id}`;
+      if (rerollKey !== key) { rerollKey = key; rerollCount = {}; }
+      const scored = cards.map((c, i) => ({ c, i, v: scoreOf(c) }));
+      const best = scored.reduce((a, x) => (x.v > a.v ? x : a), scored[0]);
+      const total = Object.values(rerollCount).reduce((a, n) => a + n, 0);
+      if (total >= REROLL_MAX_PER_NODE) return null;
+      const pick = scored.filter(x => x !== best && (rerollCount[x.i] || 0) < REROLL_MAX_PER_CARD)
+        .sort((a, b) => a.v - b.v).find(x => cardRerollBtn(x.c.el));
+      if (!pick) return null;
+      rerollCount[pick.i] = (rerollCount[pick.i] || 0) + 1;
+      rerollAt = Date.now(); lastActionAt = Date.now();
+      clickEl(cardRerollBtn(pick.c.el));
+      console.log(`[Pokelike Bot] catch: rerolled ${pick.c.name} (${pick.v.toFixed(2)}), keeping ${best.c.name} (${best.v.toFixed(2)}) as the best so far`);
+      return `catch: rerolled ${pick.c.name}`;
+    }
+
     function handleCatchScreen() {
       const b = window.__pokelikeBrain;
       if (localStorage.getItem(AUTO_CATCH_KEY) === "0" || !b) return "waiting for you (catch)";
       if (Date.now() - caughtAt < 2500) return "catching...";
+      if (Date.now() - rerollAt < 1200) return "catch: rerolling...";
       const cards = catchCards();
       const skip = findButtonAnywhere(/\b(skip|flee)\b/i);
       if (!cards.length) return skip ? "catch: no readable cards, waiting for you" : "catch: loading";
@@ -2208,6 +2246,9 @@
         const team6 = state.team || [];
         const { gyms, next } = gymsAndNext();
         const rows = tradeTeamRows();
+        const gainOf = c => Math.max(...team6.map((m, i) => b.scoreCatch(c, rows.filter((_, k) => k !== i), gyms, next, typeMult).score + towerTraitBonus(c.types, c.traitInfo) - REPLACE_PER_LEVEL * Math.max(0, (m.level || 5) - c.level) - keepValue(i)));
+        const rr = tryReroll(cards, gainOf);
+        if (rr) return rr;
         let best = null;
         for (const c of cards) for (let i = 0; i < team6.length; i++) {
           const rest = rows.filter((_, k) => k !== i);
@@ -2229,6 +2270,9 @@
       const team = (state.team || []).filter(Boolean).map(m => ({ name: m.name, types: m.types || [], level: m.level, bst: finalBst(m.speciesId) }));
       const gyms = gymList().concat(eliteList()); // the Elite Four and the Champion count as later "gyms"
       const next = Math.min(gymStart(), Math.max(gyms.length - 1, 0));
+      const scoreOf = c => b.scoreCatch(c, team, gyms, next, typeMult).score + towerTraitBonus(c.types, c.traitInfo);
+      const rr = tryReroll(cards, scoreOf);
+      if (rr) return rr;
       const ranked = cards.map(c => { const r = b.scoreCatch(c, team, gyms, next, typeMult); const tb = towerTraitBonus(c.types, c.traitInfo); return { c, r: { ...r, score: r.score + tb, traits: tb } }; }).sort((x, y) => y.r.score - x.r.score);
       console.log(`[Pokelike Bot] catch (next gym: ${gyms[next]?.type || "?"}) -> ` + ranked.map(({ c, r }) =>
         `${c.name} [${c.types.join("/")}] ${r.score.toFixed(2)} (carry ${(r.carry || 0).toFixed(2)}, potential ${r.potential.toFixed(2)}, coverage ${r.coverage.toFixed(2)}, defense ${r.defense.toFixed(2)}, learned ${r.learned.toFixed(2)}${r.traits ? `, traits ${r.traits.toFixed(2)}` : ""}${c.traitInfo ? ` [${c.traitInfo.map(x => `${x.type} ${x.have}/${x.next}${x.isNew ? " NEW T" + x.tier : ""}`).join(", ")}]` : ""})`).join(" | ") + ` => ${ranked[0].c.name}`);
