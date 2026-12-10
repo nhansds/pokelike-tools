@@ -192,4 +192,61 @@ test("Elite Four: saves the carry the last fight needs instead of spending it ea
   check(r.lead === "Venusaur", `Venusaur takes fight 1, Jolteon is saved for Lapras (lead: ${r.lead})`);
 });
 
+// ---------- First-map reroll ----------
+// Johto: the first gym is Falkner-like (Flying), Silver comes on the second map.
+const johto = (page, silverLvl = 13) => page.evaluate(silverLvl => {
+  state.gen2Mode = true; state.currentMap = 0; state.badges = 0;
+  window.JOHTO_GYM_LEADERS = [{ type: "Flying", team: [foe(16, 9), foe(17, 10)] }, { type: "Bug", team: [foe(12, 21), foe(123, 23)] }];
+  window.SILVER_ENCOUNTERS = [{ team: [foe(92, silverLvl), foe(16, silverLvl + 1), foe(7, silverLvl + 1)] }];
+  window.isRunEmpty = () => true; window.availableResetPowers = () => []; window.resets = 0; window.confirmResetRun = () => { window.resets++; };
+}, silverLvl);
+
+test("Reroll: a map full of trainers prepares better for Silver than one with only items", async (page, check) => {
+  await johto(page);
+  const r = await page.evaluate(() => {
+    state.team = [mon(4, 7, 1, 0)];
+    buildMap([["trainer:bugCatcher@5", "battle@5", "trainer:bugCatcher@6"]], 10); const rich = __t.map0Eval(__pokelikeBrain);
+    buildMap([["item", "item", "catch"]], 10); const poor = __t.map0Eval(__pokelikeBrain);
+    return { rich, poor };
+  });
+  check(r.rich.silver > r.poor.silver, `Silver ready: trainers ${(r.rich.silver * 100).toFixed(0)}% vs items ${(r.poor.silver * 100).toFixed(0)}%`);
+  check(r.rich.score > r.poor.score, `score: trainers ${r.rich.score.toFixed(2)} vs items ${r.poor.score.toFixed(2)}`);
+});
+
+test("Reroll: a tougher Silver lowers the same map's score", async (page, check) => {
+  const at = async lvl => { await johto(page, lvl); return page.evaluate(() => { state.team = [mon(4, 7, 1, 0)]; buildMap([["trainer:bugCatcher@5", "battle@5", "battle@6"]], 10); return __t.map0Eval(__pokelikeBrain); }); };
+  const easy = await at(10), hard = await at(22);
+  check(easy.silver > hard.silver && easy.score > hard.score, `Silver L10: ready ${(easy.silver * 100).toFixed(0)}% score ${easy.score.toFixed(2)} | Silver L22: ready ${(hard.silver * 100).toFixed(0)}% score ${hard.score.toFixed(2)}`);
+});
+
+test("Reroll: a Move Tutor on the path counts toward Silver", async (page, check) => {
+  await johto(page, 16);
+  const r = await page.evaluate(() => {
+    state.team = [mon(4, 7, 1, 0)];
+    buildMap([["battle@5", "move_tutor", "battle@6"]], 10); const tutor = __t.map0Eval(__pokelikeBrain);
+    buildMap([["battle@5", "item", "battle@6"]], 10); const none = __t.map0Eval(__pokelikeBrain);
+    return { tutor, none };
+  });
+  check(r.tutor.tiers > r.none.tiers && r.tutor.silver >= r.none.silver, `tiers ${r.tutor.tiers.toFixed(1)} vs ${r.none.tiers.toFixed(1)}, Silver ready ${(r.tutor.silver * 100).toFixed(0)}% vs ${(r.none.silver * 100).toFixed(0)}%`);
+});
+
+test("Reroll: rerolls a map in the bottom 40%, plays a typical one", async (page, check) => {
+  await johto(page);
+  const r = await page.evaluate(() => {
+    state.team = [mon(4, 7, 1, 0)];
+    const logs = [], orig = console.log; console.log = (...x) => logs.push(x.join(" "));
+    try {
+      localStorage.setItem("pokelikeBotMap0Scores2", JSON.stringify([1.2, 1.3, 1.4, 1.5, 1.5, 1.6, 1.7, 1.8, 1.9, 2.0]));
+      buildMap([["item", "item", "catch"]], 10);
+      __t.maybeRerollMap0(__pokelikeBrain); const afterPoor = window.resets;
+      localStorage.setItem("pokelikeBotMap0Scores2", JSON.stringify([0.1, 0.1, 0.2, 0.2, 0.2, 0.3, 0.3, 0.3, 0.4, 0.4]));
+      buildMap([["trainer:bugCatcher@5", "battle@5", "trainer:bugCatcher@6"]], 10);
+      __t.maybeRerollMap0(__pokelikeBrain);
+      return { afterPoor, afterGood: window.resets, logs: logs.filter(l => /first map/.test(l)) };
+    } finally { console.log = orig; }
+  });
+  check(r.afterPoor === 1, `weak map rerolled\n    ${r.logs[0]}`);
+  check(r.afterGood === 1, `typical map played\n    ${r.logs[1]}`);
+});
+
 run();

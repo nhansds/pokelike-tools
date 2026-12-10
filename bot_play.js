@@ -955,7 +955,7 @@
         // Arriving hurt makes the gym less sure than the averaged model says (bosses hit hard): cap it.
         const pB = Math.min(pBoss, 1 - 0.2 * (1 - acc.h));
         const later = Math.min(3.5, P.perLevel * acc.lv + P.perTier * acc.tiers + P.perMember * acc.members);
-        return { u: acc.surv * (P.death * pB + P.carry * later) + acc.bias, pBoss: pB, surv: acc.surv, lv: acc.lv, h: acc.h, path: acc.path.concat(n.type) };
+        return { u: acc.surv * (P.death * pB + P.carry * later) + acc.bias, pBoss: pB, surv: acc.surv, lv: acc.lv, h: acc.h, tiers: acc.tiers, members: acc.members, items: acc.items, path: acc.path.concat(n.type) };
       }
       const a = { ...acc, path: acc.path.concat(n.type) };
       const key = P.nodeKey(n.type, ctx.canTm);
@@ -1091,14 +1091,57 @@
   // A reset on an untouched run makes a new first map with the same starter and no confirm (the game's own
   // confirmResetRun: isRunEmpty() -> executeResetRun). Only map 0 can be seen in advance, and levels carry
   // through the whole run, so the bot rerolls a first map whose best path gains clearly fewer levels than usual.
-  const MAP0_KEY = "pokelikeBotMap0Scores", REROLL_KEY = "pokelikeBotRerolls", MAX_REROLLS = 5;
+  const MAP0_KEY = "pokelikeBotMap0Scores2", REROLL_KEY = "pokelikeBotRerolls", MAX_REROLLS = 5;
   let rerollCheckedSeed = null;
-  function map0Score(b) {
+  // How good a start this first map gives the run, from the route planner's best path:
+  //   badge   chance to get the first badge (survive the path, then beat the gym)
+  //   silver  chance to beat Silver on the next map, with the team the path should leave us: our members
+  //           at their expected levels (path + gym + the next map's nodes before him), move tiers from
+  //           tutors/TMs/items, and a stand-in for each catch
+  //   score   badge + SILVER_READY_W x silver + a little for each catch (a bigger team for later gyms)
+  const SILVER_READY_W = 1.0, LEVELS_BEFORE_SILVER = 3;
+  function silverReadiness(b, r, P) {
+    if (typeof SILVER_ENCOUNTERS === "undefined") return null;
+    const savedTeam = state.team, savedMap = state.currentMap;
+    try {
+      state.currentMap = 1; // Silver's first fight is on the second map
+      const foes = silverFoes();
+      if (!foes || !foes.length) return null;
+      const gain = (r.lv || 0) + Math.max(0, (P.expected("boss") || {}).dLevel || 0) + LEVELS_BEFORE_SILVER;
+      const team = (savedTeam || []).filter(Boolean).map(m => {
+        const level = Math.min(100, Math.round((m.level || 5) + gain));
+        const max = hpAt((m.baseStats || {}).hp || 60, level);
+        return { ...m, level, maxHp: max, currentHp: max };
+      });
+      // Move upgrades: r.tiers is per member on average; give them out from the strongest member down.
+      let ups = Math.round((r.tiers || 0) * Math.max(1, team.length));
+      for (const m of team.slice().sort((x, y) => y.level - x.level)) {
+        while (ups > 0 && (m.moveTier || 0) < 2) { m.moveTier = (m.moveTier || 0) + 1; ups--; }
+      }
+      // A catch is an unknown species: count it as a plain Pokemon a few levels under the team.
+      const avg = team.length ? team.reduce((t, m) => t + m.level, 0) / team.length : 10;
+      for (let i = 0; i < Math.round(r.members || 0) && team.length < 6; i++) {
+        const level = Math.max(2, Math.round(avg - 3)), bs = { hp: 65, atk: 70, def: 65, speed: 70, special: 70, spdef: 65 }, max = hpAt(bs.hp, level);
+        team.push({ name: "catch", types: ["Normal"], level, baseStats: bs, maxHp: max, currentHp: max, moveTier: 0 });
+      }
+      state.team = team;
+      const sim = simulateGym(foes, true);
+      return sim ? sim.p : null;
+    } catch (_) { return null; }
+    finally { state.team = savedTeam; state.currentMap = savedMap; }
+  }
+  function map0Eval(b) {
     const ctx = decisionContext(b);
     const plan = planRoute(b, ctx, getAccessibleNodes(state.map));
     if (!plan) return null;
-    return Math.max(...Object.values(plan).map(r => (r.lv || 0) * (r.surv == null ? 1 : r.surv)));
+    const P = b.planParams(ctx);
+    const best = Object.values(plan).reduce((x, y) => (y.u > x.u ? y : x));
+    const badge = (best.surv == null ? 1 : best.surv) * (best.pBoss == null ? 1 : best.pBoss);
+    const silver = state.gen2Mode ? silverReadiness(b, best, P) : null;
+    const score = badge + (silver != null ? SILVER_READY_W * silver * badge : 0) + 0.05 * Math.min(2, best.members || 0);
+    return { score, badge, silver, lv: best.lv || 0, tiers: best.tiers || 0, members: best.members || 0, path: best.path };
   }
+  function map0Score(b) { const e = map0Eval(b); return e ? e.score : null; }
   let resetConfirmUntil = 0;
   // The game's "reset run?" pop-up (#reset-run-confirm style overlay): press its confirm button, but only
   // right after the bot itself asked for a reroll.
@@ -1129,9 +1172,10 @@
     // A run the game doesn't call empty, or reset powers, would open a confirm pop-up first; the bot then
     // presses its confirm button (see handleResetConfirm).
     if (powers) return skip("reset powers available (pop-up)");
-    let score = null;
-    try { score = map0Score(b); } catch (_) {}
-    if (score == null) return null;
+    let ev = null;
+    try { ev = map0Eval(b); } catch (_) {}
+    if (!ev) return null;
+    const score = ev.score;
     let seen = []; try { seen = JSON.parse(localStorage.getItem(MAP0_KEY) || "[]"); } catch (_) {}
     seen = seen.concat([Math.round(score * 100) / 100]).slice(-60);
     localStorage.setItem(MAP0_KEY, JSON.stringify(seen));
@@ -1139,7 +1183,8 @@
     const sorted = seen.slice().sort((x, y) => x - y);
     const cut = sorted.length >= 8 ? sorted[Math.floor(sorted.length * 0.4)] : null; // bottom 40% of maps seen
     const reroll = cut != null && score < cut && rerolls < MAX_REROLLS;
-    console.log(`[Pokelike Bot] first map: ~${score.toFixed(1)} levels by the gym (typical ${cut == null ? "? (learning)" : ">= " + cut.toFixed(1)}) => ${reroll ? `reroll (${rerolls + 1}/${MAX_REROLLS})` : "play"}`);
+    const pc = x => (x == null ? "?" : `${Math.round(100 * x)}%`);
+    console.log(`[Pokelike Bot] first map: score ${score.toFixed(2)} = badge ${pc(ev.badge)}, Silver ready ${pc(ev.silver)}, +${ev.lv.toFixed(1)} lv, +${ev.tiers.toFixed(1)} tiers, +${ev.members.toFixed(1)} catches via ${ev.path.join(" > ")} (typical ${cut == null ? "? (learning)" : ">= " + cut.toFixed(2)}) => ${reroll ? `reroll (${rerolls + 1}/${MAX_REROLLS})` : "play"}`);
     if (!reroll) { localStorage.setItem(REROLL_KEY, "0"); return null; }
     localStorage.setItem(REROLL_KEY, String(rerolls + 1));
     lastActionAt = Date.now();

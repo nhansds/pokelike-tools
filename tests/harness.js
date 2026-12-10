@@ -7,7 +7,7 @@ const path = require("path");
 const { chromium } = require("playwright");
 
 const REPO = path.join(__dirname, "..");
-const EXPOSE = ["nodeFoes", "simulateGym", "foesFight", "bestOrder", "planRoute", "decisionContext", "pickNodeLearned",
+const EXPOSE = ["map0Eval", "maybeRerollMap0", "nodeFoes", "simulateGym", "foesFight", "bestOrder", "planRoute", "decisionContext", "pickNodeLearned",
   "gauntletOrder", "simOnce", "fightCap", "eliteList", "nextGym"];
 
 function fakeGame() {
