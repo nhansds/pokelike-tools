@@ -276,6 +276,20 @@ test("Catch relic fit: with speed relics (Flying Memory, Sky Plate) fast Raichu 
   check(r.fast.rai - r.fast.kin > r.plain.rai - r.plain.kin + 0.2 && r.root.grass > r.root.water, JSON.stringify(r));
 });
 
+test("Tower catches: a type that completes a trait tier beats a stronger Pokemon that adds none; story keeps the stronger one", async (page, check) => {
+  await tower(page);
+  const r = await page.evaluate(() => {
+    const carry = mon(142, 20, 1, 0); carry._isStarter = true; state.team = [carry, mon(99, 18, 1, 0)];
+    const kin = { types: ["Water"], traitInfo: [{ type: "Water", have: 1, next: 2, tier: 0, isNew: false }] };
+    const pid = { types: ["Normal", "Flying"], traitInfo: [{ type: "Flying", have: 2, next: 2, tier: 1, isNew: true }] };
+    const rk = { score: 1.45, carry: 0.8, potential: 0.5 }, rp = { score: -0.6, carry: -0.3, potential: -0.3 };
+    const tower = { kin: __t.catchTotal(rk, kin), pid: __t.catchTotal(rp, pid) };
+    state.isEndlessMode = false;
+    return { tower, story: { kin: __t.catchTotal(rk, kin), pid: __t.catchTotal(rp, pid) } };
+  });
+  check(r.tower.pid > r.tower.kin && r.story.kin > r.story.pid, JSON.stringify(r));
+});
+
 test("Catch nodes in the tower: worth something for traits, less for a second catch on the same path, nothing in story", async (page, check) => {
   await tower(page);
   const r = await page.evaluate(() => {
