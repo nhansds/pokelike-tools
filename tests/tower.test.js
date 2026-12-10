@@ -322,6 +322,20 @@ test("Catch nodes in the tower: worth something for traits, less for a second ca
   check(r[0] > 0.2 && r[1] < r[0] && r[2] === 0, JSON.stringify(r));
 });
 
+test("Catch nodes in the tower: catches already taken on this map lower the next one (re-planning doesn't reset it)", async (page, check) => {
+  await tower(page);
+  const r = await page.evaluate(() => {
+    const c = mon(142, 30, 1, 1); c._isStarter = true;
+    state.team = [c, mon(16, 30, 1, 1), mon(81, 30, 1, 1), mon(99, 30, 1, 1), mon(7, 30, 1, 1)];
+    buildMap([["trainer:hiker@26", "item", "pokecenter"], ["catch", "item", "pokecenter"]]);
+    const fresh = __t.towerCatchNodeValue(0);
+    state.map.nodes.x1 = { id: "x1", type: "catch", visited: true }; state.map.nodes.x2 = { id: "x2", type: "catch", visited: true };
+    const after2 = __t.towerCatchNodeValue(0);
+    return { fresh, after2, path: pick().path };
+  });
+  check(r.after2 < r.fresh / 3 && r.path === 0, JSON.stringify(r));
+});
+
 test("Legendary: added with room; with a full team it replaces the weakest member only if it is better, else cancel", async (page, check) => {
   const run1 = async (full, legName = "Mewtwo") => page.evaluate(([full, legName]) => {
     document.querySelectorAll("#swap-screen,#catch-screen").forEach(e => e.remove());

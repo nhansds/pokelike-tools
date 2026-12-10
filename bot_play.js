@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = "0.5.9";
+  const VERSION = "0.5.10";
   const OPTIONS = {
     tickMs: 500,
     stuckMs: 25000,
@@ -1601,8 +1601,11 @@
     const p = 1 - Math.pow(1 - 1 / 12, 9);
     let ev = 0, miss = 1;
     for (const g of gains) { ev += miss * p * g; miss *= 1 - p; }
-    const full = (state.team || []).length >= 6 ? 0.5 : 1; // a full team swaps a member out for it
-    return ev * full * Math.pow(0.6, catchesBefore || 0);
+    const full = (state.team || []).length >= 6 ? 0.35 : 1; // a full team swaps a member out for it
+    // The route is re-planned at every node, so catches already taken on this map count too: without them each
+    // new catch looked like the first one again and the bot walked from catch to catch skipping the trainers.
+    const done = Object.values(state.map?.nodes || {}).filter(n => n && n.visited && n.type === "catch").length;
+    return ev * full * Math.pow(0.5, (catchesBefore || 0) + done);
   }
   // Rough worth of a relic for this team. Levels and raw damage matter most in auto-battles; type relics
   // count by how much of the team has the type.
