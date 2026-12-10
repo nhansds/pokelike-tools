@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = "0.5.1";
+  const VERSION = "0.5.2";
   const OPTIONS = {
     tickMs: 500,
     stuckMs: 25000,
@@ -2439,9 +2439,45 @@
     // Its cards are in team order (#swap-choices); anything unexpected cancels, which keeps the old team.
     const REPLACE_MARGIN = 0.6, REPLACE_PER_LEVEL = 0.2;
     let pendingRelease = null, releasedAt = 0;
+    // After a won legendary fight the game opens this same screen (doLegendaryNode -> showSwapScreen) to add the
+    // legendary to the team: take it - with room through the add button, with a full team in place of the
+    // member worth least (never the tower carry).
+    let legendaryAt = 0;
+    const ADD_RE = /\b(add|take|join|catch|obtain|recruit|claim|accept)\b/i;
+    function handleLegendarySwap(idleFor, root, cancel) {
+      const team = (state.team || []).filter(Boolean);
+      const items = clickablesIn(root || document.body).filter(el => el !== cancel && !/cancel|skip|back|release none|don.?t|leave/i.test(norm(el.innerText) + " " + el.id));
+      const add = items.find(el => ADD_RE.test(norm(el.innerText) + " " + el.id) && !el.querySelector(".poke-card"));
+      if (team.length < 6) {
+        if (add) { legendaryAt = 0; lastActionAt = Date.now(); clickEl(add); logDecision("legendary", [], "added"); return `legendary: added to the team (${norm(add.innerText).slice(0, 20) || add.id})`; }
+        // No add button: the team cards may be the only choice even with room - fall through to the swap below.
+      }
+      const list = document.getElementById("swap-choices") || root;
+      let cards = [...(list?.querySelectorAll(".poke-card") || [])].filter(visible);
+      if (cards.length > team.length) cards = cards.slice(cards.length - team.length); // the legendary's own card comes first
+      if (cards.length !== team.length) return idleFor > 4000 ? "learn" : "legendary: reading the team";
+      const carry = isTower() ? towerCarry() : null;
+      let pick = -1, low = Infinity;
+      team.forEach((m, i) => {
+        if (carry && m === carry) return;
+        const v = (m.currentHp > 0 ? 0 : -2) + keepValue(i); // a fainted member is the cheapest to let go
+        if (v < low) { low = v; pick = i; }
+      });
+      if (pick < 0) return idleFor > 4000 ? "learn" : "legendary: no member to swap";
+      const target = cards[pick].querySelector(".poke-card") || cards[pick];
+      legendaryAt = 0; releasedAt = Date.now(); lastActionAt = Date.now();
+      logDecision("legendary", team.map((m, i) => ({ n: m.name, v: i === pick ? low : keepValue(i) })), `in for ${team[pick].name}`);
+      clickEl(target);
+      return `legendary: joined in place of ${team[pick].name}`;
+    }
     function handleSwapScreen(idleFor) {
       const root = document.getElementById("swap-screen");
       const cancel = document.getElementById("btn-cancel-swap") || findButtonAnywhere(/\b(cancel|keep|skip|back|release none|don.?t)\b/i);
+      // (Only after a legendary node: the screen's "swap-event" look is also used for other events.)
+      if (!pendingRelease && ((legendaryAt && Date.now() - legendaryAt < 240000) || state.currentNode?.type === "legendary")) {
+        if (Date.now() - lastActionAt < 800) return "legendary: waiting";
+        return handleLegendarySwap(idleFor, root, cancel);
+      }
       const bail = why => {
         pendingRelease = null;
         if (cancel) { lastActionAt = Date.now(); clickEl(cancel); console.log(`[Pokelike Bot] replace screen -> cancel (${why})`); return `replace: cancelled (${why})`; }
@@ -2819,6 +2855,7 @@
         lastActionAt = Date.now();
         defeats = 0; // the run is playing normally, so earlier defeats were ordinary losses, not a broken loop
         note = `map -> ${node.type} ${node.id}`;
+        if (node.type === "legendary") legendaryAt = Date.now();
         pending = { id: node.id, key: window.__pokelikeBrain ? window.__pokelikeBrain.nodeKey(node.type, tmWouldHelp()) : node.type, before: snapTeam(), at: Date.now() };
         if (isTower() && node.type === "boss") {
           // In the tower, click the node on the map like a player. Calling onNodeClick directly runs the story
