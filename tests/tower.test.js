@@ -237,6 +237,17 @@ test("Shinies: with a good carry a shiny member is kept (worth more), not with a
   check(r.good >= 2 && r.low === 0 && r.weak === 0, JSON.stringify(r));
 });
 
+test("Passive relics: worth more the higher the passive, some when one catch away, little without it", async (page, check) => {
+  await tower(page);
+  const r = await page.evaluate(() => {
+    const carry = mon(142, 20, 1, 0); carry._isStarter = true; state.passives = [];
+    const v = team => { state.team = [carry, ...team]; return __t.relicValue({ id: "poison_double" }); };
+    return { none: v([mon(16, 20, 1, 0)]), one: v([mon(1, 20, 1, 0)]), t1: v([mon(1, 20, 1, 0), mon(1, 20, 1, 0)]),
+      t2: v([mon(1, 20, 1, 0), mon(1, 20, 1, 0), mon(1, 20, 1, 0), mon(1, 20, 1, 0)]) };
+  });
+  check(r.none < r.one && r.one < r.t1 && r.t1 < r.t2, JSON.stringify(r));
+});
+
 test("Snowball: stacking boosts (Power Herb, Wise Glasses) rank with Power Bracer; Sun Stone grows with boost sources", async (page, check) => {
   await tower(page);
   const r = await page.evaluate(() => {

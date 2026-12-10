@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = "0.5.18";
+  const VERSION = "0.5.19";
   const OPTIONS = {
     tickMs: 500,
     stuckMs: 25000,
@@ -1833,6 +1833,16 @@
     if (!r || !r.id || !isTower() || v <= 0) return v;
     return v * (1 + towerLearned("relics", r.id));
   }
+  // A relic that works through a passive (trait): worth more the higher that passive is, some if one more catch of
+  // that type turns it on, little if we don't have it; and less if the passive does little for this carry (a
+  // Flying relic with a fast carry: traitFit).
+  //   passive level 0: 0.35 (0.6 if the team already has one of that type), 1: x1, 2: x1.15, 3+: x1.3
+  function passiveRelicFit(type) {
+    const tier = teamTraitTiers()[type] || 0;
+    const lvl = tier >= 1 ? Math.min(1.3, 0.85 + 0.15 * tier) : (teamTypeCounts(state.team)[type] || 0) >= 1 ? 0.6 : 0.35;
+    const fit = isTower() ? Math.max(0.4, Math.min(1, traitFit(type))) : 1;
+    return lvl * fit;
+  }
   function relicValueBase(r) {
     if (!r) return 1;
     const id = r.id;
@@ -1845,7 +1855,7 @@
       let v = e.f ? e.f() : e.v;
       if (e.fast) { const b = carryStats(); v *= b ? Math.max(0.5, Math.min(1.3, 0.5 + ((b.speed || 60) - 60) / 80)) : 1; }
       if (e.t) v *= carryTypes.includes(e.t) ? 1 : 0.15;          // only the backups would use it
-      else if (e.trait) v *= (teamTraitTiers()[e.trait] || 0) >= 1 ? 1 : 0.35;
+      else if (e.trait) v *= passiveRelicFit(e.trait);
       else if (need) v *= carryTypes.includes(need) ? 1 : 0.2;
       if (r.curse) v = Math.min(v, -3);
       return v;
