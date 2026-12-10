@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = "0.5.11";
+  const VERSION = "0.5.13";
   const OPTIONS = {
     tickMs: 500,
     stuckMs: 25000,
@@ -632,7 +632,7 @@
     a.forEach((x, i) => { for (const p of permutations(a.slice(0, i).concat(a.slice(i + 1)))) out.push([x, ...p]); });
     return out;
   }
-  function bestOrder(foes, healed) {
+  function bestOrder(foes, healed, keepCarryAlive) {
     const team = (state.team || []).filter(Boolean);
     if (!team.length || !foes || !foes.length) return null;
     const alive = team.map((m, i) => i).filter(i => healed || team[i].currentHp > 0);
@@ -644,7 +644,7 @@
     let carryLead = carry ? team.indexOf(carry) : -1;
     if (carryLead >= 0 && !alive.includes(carryLead)) carryLead = -1;
     if (foes.every(f => f.baseStats) && alive.length) {
-      let best = null, bestCarry = null;
+      let best = null, bestCarry = null, safeCarry = null;
       const perms = permutations(alive);
       const limit = Math.max(2, Math.floor(6000 / perms.length)); // keep it to a few thousand simulated fights
       for (const p of perms) {
@@ -653,6 +653,7 @@
         const key = (sim.wonShare != null ? sim.wonShare : sim.won ? 1 : 0) * 10 + sim.margin;
         if (!best || key > best.key + 1e-9) best = { key, order: p.concat(down), sim };
         if (carryLead >= 0 && p[0] === carryLead && (!bestCarry || key > bestCarry.key + 1e-9)) bestCarry = { key, order: p.concat(down), sim };
+        if (keepCarryAlive && carryLead >= 0 && (sim.alive?.[carryLead] ?? 0) >= 0.5 && (!safeCarry || key > safeCarry.key + 1e-9)) safeCarry = { key, order: p.concat(down), sim };
       }
       // Tower: the carry leads. The simulation leaves out relics, passives and most item effects, all built
       // around the carry, so it underrates it; only a clear predicted loss with the carry in front, while
@@ -660,6 +661,9 @@
       if (bestCarry && best) {
         const w = x => (x.sim.wonShare != null ? x.sim.wonShare : x.sim.won ? 1 : 0);
         if (!(w(bestCarry) < 0.4 && w(best) - w(bestCarry) > 0.4)) best = bestCarry;
+        // Trainers and wild fights (not bosses): a fainted carry misses the levels, so if it would go down while
+        // leading and another order wins just as often with it still standing, use that one.
+        if (safeCarry && best === bestCarry && (bestCarry.sim.alive?.[carryLead] ?? 1) < 0.5 && w(safeCarry) >= w(bestCarry) - 0.02) best = safeCarry;
       }
       if (best) return { order: best.order, sim: best.sim, simulated: true };
     }
@@ -776,7 +780,7 @@
   function arrangeFor(foes, label) {
     const team = (state.team || []).filter(Boolean);
     if (!foes || team.length < 2) return false;
-    const best = bestOrder(foes);
+    const best = bestOrder(foes, false, isTower() && !/gym|elite/i.test(label || ""));
     if (!best) return false;
     const cur = team.map((m, i) => i);
     if (best.order.every((i, k) => i === cur[k])) return false;
@@ -818,12 +822,14 @@
     if (!foes || !foes.length) return null;
     if (!order) { const best = bestOrder(foes, healed); return best ? best.sim : null; }
     const teams = foeTeams(foes, limit);
-    if (teams.length === 1) return simOnce(teams[0], healed, order);
+    // alive[i]: share of simulated fights member i comes out of standing (fainted members miss the levels).
+    if (teams.length === 1) { const one = simOnce(teams[0], healed, order); if (one) one.alive = (one.hpLeft || []).map(h => (h > 0 ? 1 : 0)); return one; }
     const sims = teams.map(t => simOnce(t, healed, order)).filter(Boolean);
     if (!sims.length) return null;
     const avg = f => sims.reduce((a, x) => a + f(x), 0) / sims.length;
     const worst = sims.reduce((a, x) => (x.margin < a.margin ? x : a), sims[0]);
-    return { p: avg(x => x.p), won: avg(x => (x.won ? 1 : 0)) >= 0.5, wonShare: avg(x => (x.won ? 1 : 0)), margin: avg(x => x.margin), ours: worst.ours, theirs: worst.theirs, teams: sims.length };
+    const alive = (sims[0].hpLeft || []).map((_, i) => avg(x => ((x.hpLeft || [])[i] > 0 ? 1 : 0)));
+    return { p: avg(x => x.p), won: avg(x => (x.won ? 1 : 0)) >= 0.5, wonShare: avg(x => (x.won ? 1 : 0)), margin: avg(x => x.margin), ours: worst.ours, theirs: worst.theirs, teams: sims.length, alive };
   }
   // Learned handicap: extra levels for foes the simulation keeps underrating. Per boss team (keyed by its
   // last Pokemon, e.g. Morty's "Gengar@45") and a small one for every fight. Raised by losses the
@@ -1471,6 +1477,7 @@
   }
   // The tower is won by one carry: the starter (it leads every fight and gets the best relics, items and
   // moves), or, if the starter is gone, the strongest member by level and carry power.
+  const isCarryAt = i => isTower() && !!state.team?.[i] && state.team[i] === towerCarry();
   function towerCarry() {
     const team = (state.team || []).filter(Boolean);
     if (!team.length) return null;
@@ -2510,7 +2517,7 @@
       const members = [...(list?.querySelectorAll("li") || [])].filter(visible);
       if (!members.length) return idleFor > 3000 ? decline("no team list") : "wonder trade: loading";
       const rows = team.map((m, i) => {
-        if (!m || !members[i]) return null;
+        if (!m || !members[i] || isCarryAt(i)) return null; // never trade the tower carry away
         const keep = keepValue(i), ov = offerValue(i, null);
         return { i, name: m.name, keep, offer: ov.v + TRADE_LEVEL_BONUS + 0.3, gain: ov.v + TRADE_LEVEL_BONUS + 0.3 - keep };
       }).filter(Boolean).sort((a, b) => b.gain - a.gain);
@@ -2697,11 +2704,13 @@
         const team6 = state.team || [];
         const { gyms, next } = gymsAndNext();
         const rows = tradeTeamRows();
-        const gainOf = c => Math.max(...team6.map((m, i) => catchTotal(b.scoreCatch(c, rows.filter((_, k) => k !== i), gyms, next, typeMult), c) - REPLACE_PER_LEVEL * Math.max(0, (m.level || 5) - c.level) - keepValue(i)));
+        // Never the tower carry: the run is built around it (relics, items, passives).
+        const gainOf = c => Math.max(...team6.map((m, i) => isCarryAt(i) ? -Infinity : catchTotal(b.scoreCatch(c, rows.filter((_, k) => k !== i), gyms, next, typeMult), c) - REPLACE_PER_LEVEL * Math.max(0, (m.level || 5) - c.level) - keepValue(i)));
         const rr = tryReroll(cards, gainOf);
         if (rr) return rr;
         let best = null;
         for (const c of cards) for (let i = 0; i < team6.length; i++) {
+          if (isCarryAt(i)) continue;
           const rest = rows.filter((_, k) => k !== i);
           const v = catchTotal(b.scoreCatch(c, rest, gyms, next, typeMult), c) - REPLACE_PER_LEVEL * Math.max(0, (team6[i].level || 5) - c.level);
           const gain = v - keepValue(i);

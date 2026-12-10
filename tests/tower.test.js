@@ -350,6 +350,30 @@ test("Tower lead: the carry leads even with a type disadvantage", async (page, c
   check(r.even === 1, JSON.stringify(r));
 });
 
+test("Tower trainer fights: if the carry would faint leading and another order wins as often with it standing, use that", async (page, check) => {
+  await tower(page);
+  const r = await page.evaluate(() => {
+    const c = mon(142, 20, 1, 1); c._isStarter = true;              // Aerodactyl L20 vs Water L24s: goes down leading
+    state.team = [c, mon(99, 45, 1, 2), mon(16, 20, 1, 1)];          // Kingler L45 wins it alone
+    const water = [foe(120, 24), foe(121, 25)];
+    const boss = __t.bestOrder(water, true, false), trainer = __t.bestOrder(water, true, true);
+    return { boss: boss.order[0], trainer: trainer.order[0], aliveLead: boss.sim.alive?.[0], aliveSafe: trainer.sim.alive?.[0], won: trainer.sim.wonShare ?? trainer.sim.won };
+  });
+  check(r.boss === 0 && r.trainer !== 0 && r.aliveSafe >= 0.5 && (r.won === true || r.won >= 0.9), JSON.stringify(r));
+});
+
+test("The tower carry is never offered for a catch swap or a trade", async (page, check) => {
+  await tower(page);
+  const r = await page.evaluate(() => {
+    const c = mon(142, 20, 1, 0); c._isStarter = true;
+    state.team = [mon(16, 30, 1, 1), c, mon(81, 30, 1, 1)];
+    const tower = state.team.map((_, i) => __t.isCarryAt(i));
+    state.isEndlessMode = false;
+    return { tower, story: state.team.map((_, i) => __t.isCarryAt(i)) };
+  });
+  check(r.tower.join() === "false,true,false" && r.story.every(x => !x), JSON.stringify(r));
+});
+
 test("Legendary: added with room; with a full team it replaces the weakest member only if it is better, else cancel", async (page, check) => {
   const run1 = async (full, legName = "Mewtwo") => page.evaluate(([full, legName]) => {
     document.querySelectorAll("#swap-screen,#catch-screen").forEach(e => e.remove());
