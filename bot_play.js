@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = "0.4.1";
+  const VERSION = "0.4.3";
   const OPTIONS = {
     tickMs: 500,
     stuckMs: 25000,
@@ -378,6 +378,26 @@
   }
   const REROLL_MAX_PER_CARD = 3, REROLL_MAX_PER_NODE = 6; // safety caps in case rerolls are unlimited
   let chosenArranged = null; // node whose team order was already decided
+  // The map element for a node: any element with an attribute equal to the node's id (data-id, data-node,
+  // id="n3_1", id="node-n3_1"...), preferring the smallest visible one.
+  function nodeElement(node) {
+    const id = String(node.id);
+    const hits = [];
+    for (const el of document.querySelectorAll("#map-screen *")) {
+      for (const a of el.attributes) {
+        const v = a.value;
+        if (v === id || v === `node-${id}` || v === `map-node-${id}` || v === `node_${id}`) { hits.push(el); break; }
+      }
+    }
+    const vis = hits.filter(el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; });
+    vis.sort((a, b) => b.querySelectorAll("*").length - a.querySelectorAll("*").length); // the node itself, not a child label
+    return vis[0] || null;
+  }
+  function nodeElementDebug() {
+    const root = document.getElementById("map-screen") || document.body;
+    const els = [...root.querySelectorAll("svg *, [class*='node' i], [class*='hit' i]")].filter(el => getComputedStyle(el).cursor === "pointer").slice(0, 10);
+    return els.map(el => `<${el.tagName.toLowerCase()} ${[...el.attributes].map(a => `${a.name}="${a.value.slice(0, 40)}"`).join(" ")}>`);
+  }
   let lastArrange = null;    // { nodeId, text }: what the bot did with the order before this node (for the fight log)
 
   // ---- Learned decisions ----
@@ -1946,7 +1966,22 @@
           order: lastArrange && lastArrange.nodeId === state.currentNode?.id ? lastArrange.text : "not checked"
         };
         const tt = towerTag();
-        if (tt) { entry.tower = tt; if (entry.boss) entry.label = entry.label || nextGym()?.name || "boss"; }
+        if (tt) {
+          entry.tower = tt;
+          if (entry.boss) {
+            entry.label = entry.label || nextGym()?.name || "boss";
+            // What the tower said this map's boss is, next to who we actually fought (to catch a mismatch).
+            try {
+              const exp = towerBosses()[towerMapIndex()];
+              entry.towerCheck = { expected: exp ? `${exp.name} ${exp.type}` : "?", bosses: towerBosses().map(x => x.name).join("/"),
+                mapIndex: endlessState.mapIndexInRegion, currentMap: state.currentMap, nodeMapIndex: state.currentNode?.mapIndex,
+                endlessStage: state.endlessStage, mapsCleared: state.endlessMapsCleared, active: !!endlessState.active, preRolled: endlessState._preRolled,
+                portrait: rest[3], args: rest.length };
+              if (exp && entry.label && !new RegExp(exp.name.replace(/[^a-z]/gi, ".?"), "i").test(entry.label))
+                console.warn(`[Pokelike Bot] tower boss mismatch: expected ${exp.name}, fighting ${entry.label}`, entry.towerCheck);
+            } catch (_) {}
+          }
+        }
         const b = window.__pokelikeBrain;
         entry.xv = 3;
         try { entry.x = b ? b.features({ mine: teamRows(), enemy: (enemyTeam || []).map(rowOf), boss: !!rest[0] }, typeMult) : null; } catch (_) { entry.x = null; }
@@ -2649,7 +2684,14 @@
         defeats = 0; // the run is playing normally, so earlier defeats were ordinary losses, not a broken loop
         note = `map -> ${node.type} ${node.id}`;
         pending = { id: node.id, key: window.__pokelikeBrain ? window.__pokelikeBrain.nodeKey(node.type, tmWouldHelp()) : node.type, before: snapTeam(), at: Date.now() };
-        Promise.resolve(onNodeClick(node)).catch(e => console.warn("[Pokelike Bot] onNodeClick error", e));
+        if (isTower() && node.type === "boss") {
+          // In the tower, click the node on the map like a player. Calling onNodeClick directly runs the story
+          // version of the node: a boss then becomes story gym #currentMap (Lt. Surge on tower map 2), not the
+          // tower boss.
+          const el = nodeElement(node);
+          if (!el) { pending = null; console.warn("[Pokelike Bot] tower: can't find the map node to click", node.id, nodeElementDebug()); return halt(`tower: can't find map node ${node.id} on screen (see console)`); }
+          clickEl(el);
+        } else Promise.resolve(onNodeClick(node)).catch(e => console.warn("[Pokelike Bot] onNodeClick error", e));
       } else if (screen === "battle-screen") {
         // Battles play themselves; but if the battle has been still for a while, a button may be waiting
         // (continue after the result, a level-up / evolution note...). Never press run / flee / forfeit.
