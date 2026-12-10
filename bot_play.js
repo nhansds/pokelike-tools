@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = "0.5.2";
+  const VERSION = "0.5.3";
   const OPTIONS = {
     tickMs: 500,
     stuckMs: 25000,
@@ -2444,31 +2444,64 @@
     // member worth least (never the tower carry).
     let legendaryAt = 0;
     const ADD_RE = /\b(add|take|join|catch|obtain|recruit|claim|accept)\b/i;
+    // A legendary is not always better than what we have: with a full team it must beat the member it replaces
+    // (that member's own worth, plus the traits it gives - fainted members still count for traits), else cancel.
+    // With room it is simply added: one more member, nobody lost.
+    function traitWorth(types, counts, adding) {
+      if (!isTower()) return 0;
+      let v = 0;
+      for (const t of types || []) {
+        const n = counts[t] || 0, w = (TRAIT_W[t] ?? 1) * (1 + towerLearned("traits", t)), waiting = relicsWaitingOn(t);
+        // adding: the next copy reaches a tier when n+1 is even; removing: losing it drops a tier when n is even
+        const tier = adding ? (n + 1) % 2 === 0 : n > 0 && n % 2 === 0;
+        v += tier ? 0.35 * w + 0.2 * waiting : 0.05 * w;
+      }
+      return v;
+    }
     function handleLegendarySwap(idleFor, root, cancel) {
       const team = (state.team || []).filter(Boolean);
       const items = clickablesIn(root || document.body).filter(el => el !== cancel && !/cancel|skip|back|release none|don.?t|leave/i.test(norm(el.innerText) + " " + el.id));
       const add = items.find(el => ADD_RE.test(norm(el.innerText) + " " + el.id) && !el.querySelector(".poke-card"));
-      if (team.length < 6) {
-        if (add) { legendaryAt = 0; lastActionAt = Date.now(); clickEl(add); logDecision("legendary", [], "added"); return `legendary: added to the team (${norm(add.innerText).slice(0, 20) || add.id})`; }
-        // No add button: the team cards may be the only choice even with room - fall through to the swap below.
-      }
+      if (team.length < 6 && add) { legendaryAt = 0; lastActionAt = Date.now(); clickEl(add); logDecision("legendary", [], "added"); return `legendary: added to the team (${norm(add.innerText).slice(0, 20) || add.id})`; }
       const list = document.getElementById("swap-choices") || root;
       let cards = [...(list?.querySelectorAll(".poke-card") || [])].filter(visible);
+      const all = [...(root?.querySelectorAll(".poke-card") || [])].filter(visible);
       if (cards.length > team.length) cards = cards.slice(cards.length - team.length); // the legendary's own card comes first
       if (cards.length !== team.length) return idleFor > 4000 ? "learn" : "legendary: reading the team";
+      // The legendary: the card that isn't one of the team's.
+      const legEl = all.find(el => !cards.includes(el) && !cards.some(c => c.contains(el)));
+      const legName = norm(legEl?.querySelector(".poke-name")?.innerText || "");
+      const legDex = dexEntry(legName);
+      const legLevel = Number((norm(legEl?.querySelector(".poke-level")?.innerText || "").match(/(\d+)/) || [])[1]) || Math.round(team.reduce((a, m) => a + (m.level || 5), 0) / Math.max(1, team.length));
+      const b = window.__pokelikeBrain;
+      const bail = why => { legendaryAt = 0; lastActionAt = Date.now(); if (cancel) clickEl(cancel); logDecision("legendary", [], `kept team (${why})`); return cancel ? `legendary: kept our team (${why})` : "legendary: waiting for you"; };
+      if (!legDex || !b) return idleFor > 4000 ? bail(`can't read the legendary "${legName}"`) : "legendary: reading the offer";
+      let bs = legDex.baseStats || statsOf(legDex.id);
+      const legend = { name: legDex.name, types: legDex.types || [], level: legLevel, bst: finalBst(legDex.id), carry: carryScore(legDex), bs };
+      const { gyms, next } = gymsAndNext();
+      const rows = tradeTeamRows();
+      const counts = teamTypeCounts(team);
       const carry = isTower() ? towerCarry() : null;
-      let pick = -1, low = Infinity;
+      const legendRelics = (state.passives || []).filter(p => p && /^legend_/.test(p.id)).length;
+      const opts = [];
+      let best = null;
       team.forEach((m, i) => {
         if (carry && m === carry) return;
-        const v = (m.currentHp > 0 ? 0 : -2) + keepValue(i); // a fainted member is the cheapest to let go
-        if (v < low) { low = v; pick = i; }
+        const rest = rows.filter((_, k) => k !== i);
+        const after = { ...counts }; for (const t of m.types || []) after[t] = Math.max(0, (after[t] || 0) - 1);
+        const gain = b.scoreCatch(legend, rest.length ? rest : [{ types: [] }], gyms, next, typeMult).score + traitWorth(legend.types, after, true)
+          + 0.5 * legendRelics + (legEl && cardIsShiny(legEl) ? shinyBonus() : 0)
+          - (keepValue(i) + traitWorth(m.types, counts, false)) - REPLACE_PER_LEVEL * Math.max(0, (m.level || 5) - legLevel);
+        opts.push({ n: `${legend.name} for ${m.name}`, v: gain });
+        if (!best || gain > best.gain) best = { i, gain };
       });
-      if (pick < 0) return idleFor > 4000 ? "learn" : "legendary: no member to swap";
-      const target = cards[pick].querySelector(".poke-card") || cards[pick];
+      console.log(`[Pokelike Bot] legendary ${legend.name} L${legLevel}: ` + opts.map(o => `${o.n} ${o.v >= 0 ? "+" : ""}${o.v.toFixed(2)}`).join(" | "));
+      if (!best || best.gain < REPLACE_MARGIN) return bail(best ? `best swap ${best.gain.toFixed(2)}` : "no member to swap");
+      const target = cards[best.i].querySelector(".poke-card") || cards[best.i];
       legendaryAt = 0; releasedAt = Date.now(); lastActionAt = Date.now();
-      logDecision("legendary", team.map((m, i) => ({ n: m.name, v: i === pick ? low : keepValue(i) })), `in for ${team[pick].name}`);
+      logDecision("legendary", opts, `in for ${team[best.i].name}`);
       clickEl(target);
-      return `legendary: joined in place of ${team[pick].name}`;
+      return `legendary: ${legend.name} joined in place of ${team[best.i].name}`;
     }
     function handleSwapScreen(idleFor) {
       const root = document.getElementById("swap-screen");

@@ -287,27 +287,30 @@ test("Catch nodes in the tower: worth something for traits, less for a second ca
   check(r[0] > 0.2 && r[1] < r[0] && r[2] === 0, JSON.stringify(r));
 });
 
-test("Legendary: after the win it is added with room, and swapped in for the weakest member with a full team", async (page, check) => {
-  const run1 = async full => page.evaluate(full => {
+test("Legendary: added with room; with a full team it replaces the weakest member only if it is better, else cancel", async (page, check) => {
+  const run1 = async (full, legName = "Mewtwo") => page.evaluate(([full, legName]) => {
     document.querySelectorAll("#swap-screen,#catch-screen").forEach(e => e.remove());
-    state.team = full ? [mon(6, 40), mon(65, 40), mon(135, 40), mon(16, 12), mon(121, 40), mon(59, 40)] : [mon(6, 40), mon(16, 12)];
+    state.team = full === "strong" ? [mon(6, 40), mon(65, 40), mon(135, 40), mon(94, 40), mon(121, 40), mon(59, 40)]
+      : full ? [mon(6, 40), mon(65, 40), mon(135, 40), mon(16, 12), mon(121, 40), mon(59, 40)] : [mon(6, 40), mon(16, 12)];
     state.currentNode = { id: "n5_1", type: "legendary" }; window.clicks = [];
     const scr = document.createElement("div"); scr.id = "swap-screen"; document.body.appendChild(scr);
     const card = (name, tag) => { const c = document.createElement("div"); c.className = "poke-card"; c.style.cursor = "pointer";
       c.innerHTML = `<div class="poke-name">${name}</div>`; c.addEventListener("click", () => window.clicks.push(tag)); return c; };
-    scr.appendChild(card("Mewtwo", "legendary"));
+    const lc = card(legName, "legendary"); lc.innerHTML += `<div class="poke-level">Lv. 40</div>`; scr.appendChild(lc);
     const list = document.createElement("div"); list.id = "swap-choices"; scr.appendChild(list);
     state.team.forEach(m => list.appendChild(card(m.name, "member:" + m.name)));
     if (!full) { const add = document.createElement("button"); add.textContent = "Add to team"; add.addEventListener("click", () => window.clicks.push("add")); scr.appendChild(add); }
     const cancel = document.createElement("button"); cancel.id = "btn-cancel-swap"; cancel.textContent = "Cancel"; cancel.addEventListener("click", () => window.clicks.push("cancel")); scr.appendChild(cancel);
     window._currentScreenId = "swap-screen";
     window.__bt = __t.createBot(); window.__bt.start();
-  }, full);
+  }, [full, legName]);
   await run1(false); await page.waitForTimeout(2500);
   const a = await page.evaluate(() => { window.__bt.stop(); return window.clicks; });
   await run1(true); await page.waitForTimeout(2500);
   const b = await page.evaluate(() => { window.__bt.stop(); return window.clicks; });
-  check(a[0] === "add" && !a.includes("cancel") && b[0] === "member:Pidgey" && !b.includes("cancel"), JSON.stringify({ a, b }));
+  await run1("strong", "Pidgeotto"); await page.waitForTimeout(2500);
+  const c = await page.evaluate(() => { window.__bt.stop(); return window.clicks; });
+  check(a[0] === "add" && !a.includes("cancel") && b[0] === "member:Pidgey" && !b.includes("cancel") && c[0] === "cancel", JSON.stringify({ a, b, c }));
 });
 
 run();
