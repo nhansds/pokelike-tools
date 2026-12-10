@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = "0.3.1";
+  const VERSION = "0.3.2";
   const OPTIONS = {
     tickMs: 500,
     stuckMs: 25000,
@@ -1415,10 +1415,12 @@
   }
   // Rough worth of a relic for this team. Levels and raw damage matter most in auto-battles; type relics
   // count by how much of the team has the type.
-  const RELIC_ARCH_W = { damage: 3, xp: 3, heal: 2.2, survive: 2.2, crit: 2, defense: 2, trait: 2, speed: 1.8, start: 1.8, onhit: 1.6, dodge: 1.6, ko: 1.5, stats: 1.5, drops: 1.5, eot: 1.4, status: 1.3, faint: 0.7, charm: 0.3 };
+  // For a carry, relics that make it hit harder or heal it are best; defensive and status relics come last.
+  const RELIC_ARCH_W = { damage: 3.5, heal: 3.2, crit: 2.8, xp: 2.6, ko: 2.4, start: 2.2, stats: 2.2, trait: 2, speed: 2, onhit: 1.8, survive: 1.8, drops: 1.3, defense: 1.2, dodge: 1.2, eot: 1.2, status: 1, faint: 0.5, charm: 0.3 };
   const RELIC_W = {
-    power_bracer: 4.5, post_combat_lvl: 3.5, lead_speed: 2.8, crit_lifesteal: 2.6, crit_boost: 2.6, lifesteal: 3, sturdy: 3, execute_dmg: 3, crit_overflow: 2.6, rand_start: 2.5,
-    half_twice: 2.4, ko_maxhp: 2.4, rand_boost: 2.4, bug_relevel: 3.2, exp_share: 3.2, all_half: 0.3, iron_ball: -5,
+    power_bracer: 4.5, lifesteal: 3.6, execute_dmg: 3.4, crit_lifesteal: 3.4, crit_boost: 3.2, crit_overflow: 3, post_combat_lvl: 3,
+    bug_relevel: 3.2, exp_share: 3.2, half_twice: 2.8, rand_start: 2.8, rand_boost: 2.8, ko_boost: 2.6, dark_splash: 2.6,
+    lead_speed: 2.4, heal_boost: 2.4, sturdy: 2.2, ko_maxhp: 2.2, all_half: 0.3, iron_ball: -5,
     shiny_rate: 0.2, legend_catch: 0.3, oval_charm: 0.3,
     ec_boost_levels: 6, ec_catch_level: 2.2 // tower run buffs: Power Surge (+10 levels now), Veteran Scout
   };
@@ -1442,7 +1444,8 @@
     const carryTypes = isTower() ? (towerCarry()?.types || []) : [];
     let fit = 1;
     if (need) fit = carryTypes.includes(need) ? 1.25 : 0.2 + 0.6 * (cnt[need] || 0) / n;
-    else if (syn.length) fit = syn.some(t => carryTypes.includes(t)) ? 1.2 : 0.5 + 0.5 * Math.max(...syn.map(t => (cnt[t] || 0) / n));
+    // Relics with only "synergy" types work for every Pokemon (Big Root, Muscle Band): a type match is a bonus.
+    else if (syn.length) fit = syn.some(t => carryTypes.includes(t)) ? 1.2 : isTower() ? 1 : 0.5 + 0.5 * Math.max(...syn.map(t => (cnt[t] || 0) / n));
     return base * fit;
   }
   // Which relic (or run buff) a card shows: by name, then by the start of its description.

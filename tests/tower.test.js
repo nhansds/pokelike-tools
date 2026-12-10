@@ -17,10 +17,14 @@ const tower = (page, extra = {}) => page.evaluate(extra => {
     { id: "fire_amp", name: "Flame Plate", retired: true, desc: "Fire Pokémon deal +10% damage per positive ATK stage" },
     { id: "all_half", name: "Lax Incense", desc: "Your Pokémon deal −50% damage and take −50% damage." },
     { id: "iron_ball", name: "Iron Ball", curse: true, desc: "Cursed relic." },
+    { id: "lifesteal", name: "Big Root", desc: "Each time your Pokémon hit an enemy, they heal 20% of the damage dealt." },
+    { id: "crit_boost", name: "Muscle Band", desc: "Your Pokémon get +10% crit chance." },
+    { id: "def_onhit_all", name: "Hard Stone", desc: "Each time one of your Pokémon takes damage, +1 DEF." },
+    { id: "ghost_heal", name: "Bright Powder", desc: "Your Ghost Pokémon have a 25% chance to dodge." },
   ];
   window.PASSIVE_REQUIRED_TYPE = { flying_speed: "Flying", fire_start_atk: "Fire", fire_amp: "Fire" };
-  window.PASSIVE_SYNERGY_TYPES = { power_bracer: [], flying_speed: ["Flying"], fire_start_atk: ["Fire"], all_half: ["Poison", "Grass", "Rock"] };
-  window.PASSIVE_ARCHETYPE = { power_bracer: "damage", fire_start_atk: "trait", flying_speed: "speed", all_half: "defense" };
+  window.PASSIVE_SYNERGY_TYPES = { lifesteal: ["Grass"], crit_boost: ["Dark"], def_onhit_all: ["Rock", "Steel"], power_bracer: [], flying_speed: ["Flying"], fire_start_atk: ["Fire"], all_half: ["Poison", "Grass", "Rock"] };
+  window.PASSIVE_ARCHETYPE = { lifesteal: "heal", crit_boost: "crit", def_onhit_all: "defense", power_bracer: "damage", fire_start_atk: "trait", flying_speed: "speed", all_half: "defense" };
   window.ENDLESS_RUN_BUFFS = [{ id: "ec_boost_levels", name: "Power Surge", desc: "Your current Pokémon gain +10 levels right now." }];
 }, extra);
 
@@ -103,6 +107,16 @@ test("Carry: a catch sharing the carry's type scores higher", async (page, check
     return { flying: __t.towerTraitBonus(["Flying"]), water: __t.towerTraitBonus(["Water"]) };
   });
   check(r.flying > r.water, JSON.stringify(r));
+});
+
+test("Carry: attack and healing relics beat defensive ones, even when the defense relic matches the carry's type", async (page, check) => {
+  await tower(page);
+  const r = await page.evaluate(() => {
+    const carry = mon(74, 20, 1, 0); carry._isStarter = true; state.team = [carry]; // Geodude: Rock carry
+    const v = id => __t.relicValue(PASSIVE_ITEM_POOL.find(p => p.id === id));
+    return { bracer: v("power_bracer"), root: v("lifesteal"), band: v("crit_boost"), stone: v("def_onhit_all") };
+  });
+  check(r.bracer > r.root && r.root > r.stone && r.band > r.stone, JSON.stringify(r));
 });
 
 run();
