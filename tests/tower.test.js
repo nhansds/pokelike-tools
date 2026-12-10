@@ -431,6 +431,61 @@ test("Passive weights measured with the game engine: one more level of each pass
   check(Math.abs(r.fire - 2.25) < 0.01 && r.elec === 0.1 && r.bug === null && r.wFire > r.wElec && r.seed === 5, JSON.stringify(r));
 });
 
+test("Engine level curve and stressed measurement: more levels raise the boss chance; an easy boss is played higher for relics", async (page, check) => {
+  await tower(page, { mapIdx: 1 });
+  const r = await page.evaluate(() => {
+    const carry = mon(142, 33, 1, 0); carry._isStarter = true; state.team = [carry, mon(81, 33, 1, 0)]; state.passives = [];
+    let seed = 5, n = 0;
+    const fake = { getRngSeed: () => seed, seedRng: s => { seed = s; }, computeTraitTiers: () => ({}),
+      buildTraitsConfig: (a) => ({ a }),
+      // Win share depends on our level minus theirs (+6 with Power Bracer); the seed spreads the runs.
+      runBattle: (p, e, bag, ei, x, cfg, rel) => {
+        n++;
+        const gap = Math.min(...p.map(m => m.level)) - Math.max(...e.map(m => m.level)) + ((rel || []).some(q => q.id === "power_bracer") ? 6 : 0);
+        const u = (seed % 1000) / 1000;
+        const won = u < 1 / (1 + Math.exp(-gap / 3));
+        e.forEach(m => { m.currentHp = won ? 0 : m.maxHp; });
+        return { playerWon: won, pTeam: p, eTeam: e };
+      } };
+    Object.assign(window, fake);
+    const shifted = __t.shiftLevel(state.team[0], 10);
+    const low = mon(142, 12, 1, 0); low._isStarter = true; const keep = state.team; state.team = [low, mon(81, 12, 1, 0)];
+    const curve = __t.engineBossCurve();
+    const at = [0, 7, 30].map(l => __t.curveAt(curve, l));
+    state.team = keep;
+    const relic = __t.relicMeasured({ id: "lifesteal" });
+    const bracer = __t.relicMeasured({ id: "power_bracer" });
+    for (const k of Object.keys(fake)) delete window[k];
+    return { curve, at, shiftedLv: shifted.level, shiftedHp: [state.team[0].maxHp, shifted.maxHp], bracer, relic, seed, n, foes: __t.nextGym().team.map(f => f.level) };
+  });
+  const rising = r.curve && r.curve.length >= 3 && r.curve[r.curve.length - 1][1] > r.curve[0][1] + 0.3;
+  check(rising && r.at[1] >= r.at[0] && r.shiftedLv === 43 && r.shiftedHp[1] > r.shiftedHp[0] && Math.abs(r.bracer - 4.5) < 0.01 && r.seed === 5, JSON.stringify(r));
+});
+
+test("Route uses the engine level curve: far behind a boss that levels beat, trainers come before catches", async (page, check) => {
+  await tower(page, { mapIdx: 1 });
+  const r = await page.evaluate(() => {
+    const carry = mon(142, 13, 1, 0); carry._isStarter = true; state.team = [carry, mon(81, 13, 1, 0), mon(7, 13, 1, 0)]; state.passives = [];
+    let seed = 5;
+    const fake = { getRngSeed: () => seed, seedRng: s => { seed = s; }, computeTraitTiers: () => ({}), buildTraitsConfig: (a) => ({ a }),
+      runBattle: (p, e) => {
+        const gap = Math.min(...p.map(m => m.level)) - Math.max(...e.map(m => m.level));
+        const won = (seed % 1000) / 1000 < 1 / (1 + Math.exp(-gap / 2));
+        e.forEach(m => { m.currentHp = won ? 0 : m.maxHp; });
+        return { playerWon: won, pTeam: p, eTeam: e };
+      } };
+    Object.assign(window, fake);
+    buildMap([["catch", "catch", "catch"], ["trainer:Scientist@4", "trainer:Scientist@4", "trainer:Scientist@4", "pokecenter"]]);
+    const out = pick();
+    { const b = __pokelikeBrain, ctx = __t.decisionContext(b); out.P = (({ death, carry, perLevel, perMember, perTier, perHp }) => ({ death, carry, perLevel, perMember, perTier, perHp }))(b.planParams(ctx)); out.hpSlopeCtx = [ctx.pBoss, ctx.pBossHealed]; out.plan = Object.values(__t.planRoute(b, ctx, getAccessibleNodes()) || {}).map(x => ({ u: x.u, h: x.h, members: x.members, tiers: x.tiers, pBoss: x.pBoss, surv: x.surv, lv: x.lv, bias: x.bias, path: x.path.join('>') })); }
+    out.dl = __pokelikeBrain.planParams(__t.decisionContext(__pokelikeBrain)).expected("trainer").dLevel;
+    out.curve = __t.engineBossCurve();
+    for (const k of Object.keys(fake)) delete window[k];
+    return out;
+  });
+  check(r.type === "trainer" && r.curve && r.curve.length > 2, `picked ${r.type} dl=${r.dl} P=${JSON.stringify(r.P)} ctx=${r.hpSlopeCtx} ${JSON.stringify(r.plan)} ${JSON.stringify(r.curve)}\n${r.log}`);
+});
+
 test("Snowball: stacking boosts (Power Herb, Wise Glasses) rank with Power Bracer; Sun Stone grows with boost sources", async (page, check) => {
   await tower(page);
   const r = await page.evaluate(() => {

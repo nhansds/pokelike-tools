@@ -52,6 +52,10 @@ and starts the next run by itself after a win or a loss.
   boss, with and without it, and scaled against Power Bracer. Its value is half that measurement and half a
   hand-set score (which also covers later fights). Relics that act outside fights (levels, XP, catches,
   shinies) keep the hand-set score. Measured relics are marked `~` in the log.
+- **Levels (tower):** route planning plays the next boss on the game's engine with the team 0-24 levels higher, so
+  a path's trainer and battle levels count by what they really do against that boss. When the boss is lost at
+  today's levels, catch nodes count much less. Relics and passives are measured against a fight that is a
+  contest: an easy boss is played some levels higher for the measurement.
 - **Passives (tower):** each passive's weight is half a hand-set weight and half what one more level of it does in
   the next boss fight on the game's engine (Bug, which gives levels after fights, keeps the hand weight).
 - **Catches, items, Move Tutors, Wonder Trades:** picks what helps most against the gyms still ahead,
@@ -113,6 +117,7 @@ On pokelike.xyz, `__pokelikeBot.<command>()`:
 | `towerLearned()`, `resetTowerLearn()` | What tower mode learned; forget it. |
 | `towerSnapshot()` | The tower run in progress (carry, passives, relics, team). |
 | `relicGaps()` | Tower relics the bot has no score for yet. |
+| `bossCurve()` | Next boss win chance on the game's engine at +0..24 levels (used by route planning). |
 | `passiveWeights()` | Passive weights: hand-set, measured on the game's engine, learned, and used. |
 | `starters()` | Ranks your tower starters as carries (open the tower starter screen first). |
 | `dumpBattleCode()` | Downloads the game's battle code (damage, passives, relics, items) as a readable file, to work out its exact maths. Read-only. |

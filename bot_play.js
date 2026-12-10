@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = "0.5.29";
+  const VERSION = "0.5.30";
   const OPTIONS = {
     tickMs: 500,
     stuckMs: 25000,
@@ -925,6 +925,52 @@
     try { return structuredClone(src); } catch (_) {}
     try { return JSON.parse(JSON.stringify(src)); } catch (_) { return { ...src, stages: undefined }; }
   }
+  // A copy of m at `add` more levels (stats come from level in the game's battle code; max HP is scaled by the
+  // game's calcHp ratio so HP buffs and mutations carry over, and HP keeps its share).
+  function shiftLevel(m, add) {
+    const c = cloneMon(m);
+    const lv = Math.max(1, (m.level || 1) + add);
+    const hp = (b, l) => (typeof calcHp === "function" ? calcHp(b, l) : Math.floor(((b || 50) * l) / 50) + l + 10);
+    const base = m.baseStats?.hp;
+    const ratio = hp(base, lv) / Math.max(1, hp(base, m.level || 1));
+    const share = (m.currentHp ?? m.maxHp) / Math.max(1, m.maxHp || 1);
+    c.level = lv;
+    if (m.maxHp) { c.maxHp = Math.max(1, Math.round(m.maxHp * ratio)); c.currentHp = Math.max(0, Math.round(c.maxHp * share)); if ((m.currentHp || 0) > 0 && c.currentHp < 1) c.currentHp = 1; }
+    return c;
+  }
+  // Route planning in the tower: the next boss played on the game's engine with our team some levels higher
+  // (0..24), so the planner knows what each level is worth against this boss (Aaron at -6 levels: 4% -> ~60%).
+  const LEVEL_CURVE_STEPS = [0, 2, 4, 6, 8, 11, 14, 18, 24];
+  let bossCurveCache = null;
+  function engineBossCurve() {
+    if (!isTower() || !gameSimReady()) return null;
+    const g = nextGym(), foes = g && g.team && g.team.length ? g.team : null;
+    if (!foes || !foes.every(f => f.baseStats)) return null;
+    const ck = JSON.stringify([foes.map(f => [f.speciesId, f.level]), (state.team || []).map(m => m && [m.speciesId, m.level, m.heldItem?.id]), (state.passives || []).map(p => p.id)]);
+    if (bossCurveCache && bossCurveCache.ck === ck) return bossCurveCache.pts;
+    const order = bestOrder(foes, true)?.order;
+    if (!order) return null;
+    const pts = [];
+    for (const add of LEVEL_CURVE_STEPS) {
+      const x = gameSim(foes, true, order, g.trainer || foes.trainer, { levelAdd: add });
+      if (!x) return null;
+      pts.push([add, x.p]);
+      if (x.wonShare === 1 && add > 0) break; // won every run: more levels can't show more
+    }
+    bossCurveCache = { ck, pts };
+    return pts;
+  }
+  // Win chance at `lv` more levels, read off the curve (straight lines between the points, in logit).
+  function curveAt(pts, lv) {
+    if (!pts || !pts.length) return null;
+    const lg = p => { const q = Math.min(Math.max(p, 1e-4), 1 - 1e-4); return Math.log(q / (1 - q)); };
+    if (lv <= pts[0][0]) return pts[0][1];
+    for (let i = 1; i < pts.length; i++) {
+      const [x0, p0] = pts[i - 1], [x1, p1] = pts[i];
+      if (lv <= x1) { const t = (lv - x0) / (x1 - x0); const z = lg(p0) + t * (lg(p1) - lg(p0)); return 1 / (1 + Math.exp(-z)); }
+    }
+    return pts[pts.length - 1][1];
+  }
   // A boss team's passives, as the game sets them (runEndlessTrainerFight): all traits at one level, a fixed set,
   // a copy of ours, or from its types plus a trainer bonus; then overrides and a cap.
   function bossTraitTiers(foes, tr) {
@@ -947,7 +993,7 @@
     const team = (state.team || []).filter(Boolean);
     if (!team.length) return null;
     const passives = opts.passives || state.passives || [];
-    const key = JSON.stringify([order, healed, team.map(m => [m.speciesId, m.level, m.currentHp, m.heldItem?.id, m.moveTier]), foes.map(f => [f.speciesId, f.level, f.heldItem?.id, f.currentHp]), passives.map(p => p.id), opts.tierAdd || null]);
+    const key = JSON.stringify([order, healed, team.map(m => [m.speciesId, m.level, m.currentHp, m.heldItem?.id, m.moveTier]), foes.map(f => [f.speciesId, f.level, f.heldItem?.id, f.currentHp]), passives.map(p => p.id), opts.tierAdd || null, opts.levelAdd || 0]);
     if (gameSimCache.has(key)) return gameSimCache.get(key);
     let saved = null;
     try { saved = getRngSeed(); } catch (_) {}
@@ -957,7 +1003,7 @@
     try {
       const enemyTiers = bossTraitTiers(foes, trainer || foes.trainer);
       for (let r = 0; r < GAME_SIM_RUNS; r++) {
-        const mine = order.map(i => { const c = cloneMon(team[i]); if (healed) c.currentHp = c.maxHp; return c; });
+        const mine = order.map(i => { const c = opts.levelAdd ? shiftLevel(team[i], opts.levelAdd) : cloneMon(team[i]); if (healed) c.currentHp = c.maxHp; return c; });
         const theirs = foes.map(cloneMon);
         const ourTiers = computeTraitTiers(team, 0, passives, theirs) || {};
         for (const [t, n] of Object.entries(opts.tierAdd || {})) ourTiers[t] = Math.max(0, Math.min(12, (ourTiers[t] || 0) + n));
@@ -1197,6 +1243,11 @@
     // Gym chance by the HP we arrive with: full HP = the healed chance, less HP lowers it along the line
     // through the chance now (or the model's HP weight when we are at full HP now).
     const hpSlope = hpNow < 0.97 && zHealed > zNow ? Math.max((zHealed - zNow) / (1 - hpNow), P.perHp * 0.5) : P.perHp;
+    // Tower: the boss chance by levels gained comes from the game's engine (engineBossCurve), not the model's
+    // average level weight.
+    let curve = null;
+    try { curve = isTower() ? engineBossCurve() : null; } catch (_) { curve = null; }
+    const bossLvZ = (h, lv) => curve ? logit(curveAt(curve, lv)) - hpSlope * (1 - h) : bossZ(h) + P.perLevel * lv;
     const bossZ = h => zHealed - hpSlope * (1 - h);
     const fightCache = {};
     const fightP = (n, healed) => {
@@ -1219,7 +1270,7 @@
       if (!n) return null;
       if (n.type === "boss") {
         paths++;
-        const pBoss = sig(bossZ(acc.h) + P.perLevel * acc.lv + P.perTier * acc.tiers + P.perMember * acc.members);
+        const pBoss = sig(bossLvZ(acc.h, acc.lv) + P.perTier * acc.tiers + P.perMember * acc.members);
         // Arriving hurt makes the gym less sure than the averaged model says (bosses hit hard): cap it.
         const pB = Math.min(pBoss, 1 - 0.2 * (1 - acc.h));
         const later = Math.min(3.5, P.perLevel * acc.lv + P.perTier * acc.tiers + P.perMember * acc.members);
@@ -1855,9 +1906,14 @@
       const carry = towerCarry();
       if (!foes || !carry) return 1;
       const gap = Math.max(...foes.map(f => f.level || 0)) - (carry.level || 1);
-      if (gap <= 0) return 1;
       const floor = (state.team || []).length <= 2 ? 0.3 : 0.15;
-      return Math.max(floor, 1 - 0.08 * gap);
+      let f = gap <= 0 ? 1 : Math.max(floor, 1 - 0.08 * gap);
+      // The game's engine says how the boss goes at today's levels: when it is lost (Aaron at 4%) and levels
+      // turn it, catches wait (down to the floor at 0%, full value from 70%).
+      let curve = null;
+      try { curve = engineBossCurve(); } catch (_) { curve = null; }
+      if (curve && curve.length > 1 && curve[curve.length - 1][1] > curve[0][1] + 0.2) f = Math.min(f, Math.max(floor, Math.min(1, curve[0][1] / 0.7)));
+      return f;
     } catch (_) { return 1; }
   }
   // Rough worth of a relic for this team. Levels and raw damage matter most in auto-battles; type relics
@@ -2063,7 +2119,22 @@
     if (!order) return null;
     const pool = typeof PASSIVE_ITEM_POOL !== "undefined" ? PASSIVE_ITEM_POOL : [];
     const mine = state.passives || [];
-    const run = (list, tierAdd) => { const x = gameSim(foes, true, order, g.trainer || foes.trainer, { passives: list, tierAdd }); return x ? keyOfSim(x) : null; };
+    const tr = g.trainer || foes.trainer;
+    const runOn = fs => (list, tierAdd) => { const x = gameSim(fs, true, order, tr, { passives: list, tierAdd }); return x ? keyOfSim(x) : null; };
+    const shareOf = fs => gameSim(fs, true, order, tr, { passives: mine })?.wonShare;
+    // A fight we win (or lose) every time shows nothing a relic does: play the boss some levels up (or down)
+    // until it is a contest, so easy bosses (Koga at 4-1-1) still give a measurement.
+    let fs = foes, stress = 0, w = shareOf(foes);
+    if (w != null && (w > 0.85 || w < 0.15)) {
+      for (const st of w > 0.85 ? [5, 10, 15, 20, 30, 40] : [-5, -10, -15, -20]) {
+        const f2 = foes.map(f => shiftLevel(f, st)); f2.trainer = foes.trainer;
+        const w2 = shareOf(f2);
+        if (w2 == null) break;
+        fs = f2; stress = st; w = w2;
+        if (w2 <= 0.85 && w2 >= 0.15) break;
+      }
+    }
+    const run = runOn(fs);
     const base = run(mine);
     // Bracer's gain: added if we don't have it, or what removing ours costs.
     const pb = pool.find(x => x.id === "power_bracer") || { id: "power_bracer" };
@@ -2071,7 +2142,7 @@
     const pbOther = hasPb ? run(mine.filter(x => x.id !== "power_bracer")) : run([...mine, pb]);
     if (base == null || pbOther == null) return null;
     const pbGain = hasPb ? base - pbOther : pbOther - base;
-    relicMeasureCtx = { ck, foes, order, base, pbGain, run, cache: new Map(), tiers: new Map(), boss: g.name };
+    relicMeasureCtx = { ck, foes: fs, order, base, pbGain, run, stress, cache: new Map(), tiers: new Map(), boss: g.name };
     return relicMeasureCtx;
   }
   // Measured worth of relic r for this team on the next boss, in hand-value units (null if it can't be measured).
@@ -3006,7 +3077,7 @@
         return { el, r, name: r?.name || norm(el.querySelector(".item-name").innerText), v: pv.v, hand: pv.hand, m: pv.m };
       });
       const tag = c => `${c.name} ${c.v.toFixed(2)}${c.m != null ? ` (hand ${c.hand.toFixed(1)}, fight ${c.m.toFixed(1)})` : ""}`;
-      if (relicMeasureCtx && cards.some(c => c.m != null)) console.log(`[Pokelike Bot] relics measured with the game's engine vs ${relicMeasureCtx.boss || "the next boss"} (Power Bracer = 4.5)`);
+      if (relicMeasureCtx && cards.some(c => c.m != null)) console.log(`[Pokelike Bot] relics measured with the game's engine vs ${relicMeasureCtx.boss || "the next boss"}${relicMeasureCtx.stress ? ` played ${relicMeasureCtx.stress > 0 ? "+" : ""}${relicMeasureCtx.stress} levels (a contest shows more)` : ""} (Power Bracer = 4.5)`);
       if (!cards.length) return skip ? null : "relic: loading";
       const owned = new Set((state.passives || []).map(p => p.id));
       const mine = cards.filter(c => c.r?.id && owned.has(c.r.id));
@@ -3592,13 +3663,20 @@
         return { functions: done.length, constants: nConst, kb: Math.round(text.length / 1024), decoders: resolved };
       },
       // Passive weights: hand-set (x carry fit) vs measured with the game's engine on the next boss, and what is used.
+      // Next boss win chance on the game's engine with our team N levels higher (what route planning uses).
+      bossCurve() {
+        const pts = engineBossCurve();
+        if (!pts) { console.log("[Pokelike Bot] no engine curve (not in the tower, or the engine can't be used)"); return null; }
+        console.table(pts.map(([lv, p]) => ({ levels: "+" + lv, win: Math.round(100 * p) + "%" })));
+        return pts;
+      },
       passiveWeights() {
         const rows = Object.keys(TRAIT_W).map(t => {
           const hand = (TRAIT_W[t] ?? 1) * traitFit(t);
           let m = null; try { m = passiveMeasured(t); } catch (_) {}
           return { passive: t, hand: +hand.toFixed(2), measured: m == null ? "-" : +m.toFixed(2), learned: +towerLearned("traits", t).toFixed(2), used: +traitW(t).toFixed(2) };
         }).sort((a, b) => b.used - a.used);
-        console.log(`[Pokelike Bot] passive weights${relicMeasureCtx ? " (measured vs " + (relicMeasureCtx.boss || "the next boss") + ")" : " (no engine measurement: hand weights)"}`);
+        console.log(`[Pokelike Bot] passive weights${relicMeasureCtx ? " (measured vs " + (relicMeasureCtx.boss || "the next boss") + (relicMeasureCtx.stress ? ` at ${relicMeasureCtx.stress > 0 ? "+" : ""}${relicMeasureCtx.stress} levels` : "") + ")" : " (no engine measurement: hand weights)"}`);
         console.table(rows);
         return rows;
       },
