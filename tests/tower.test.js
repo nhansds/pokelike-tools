@@ -82,4 +82,27 @@ test("Traits: in the tower a catch that completes a trait tier gets a bonus; non
   check(r.fire > r.water && r.story === 0, JSON.stringify(r));
 });
 
+test("Carry: relics that power the carry's types beat ones for the rest of the team", async (page, check) => {
+  await tower(page);
+  const r = await page.evaluate(() => {
+    const carry = mon(6, 20, 1, 0); carry._isStarter = true; // Charizard Fire/Flying carry
+    state.team = [carry, mon(4, 12, 1, 0), mon(77, 12, 1, 0), mon(120, 12, 1, 0)]; // 3 Fire, 1 Water... carry is Fire/Flying
+    const v = id => __t.relicValue(PASSIVE_ITEM_POOL.find(p => p.id === id));
+    const a = { carry: __t.towerCarry().name, sky: v("flying_speed"), fire: v("fire_start_atk") };
+    carry._isStarter = false; state.team = [mon(8, 25, 1, 0), mon(16, 10, 1, 0)]; // Wartortle carries, a weak Pidgey
+    a.carry2 = __t.towerCarry().name; a.sky2 = v("flying_speed");
+    return a;
+  });
+  check(r.carry === "Charizard" && r.sky > 2 && r.fire > 2 && r.carry2 === "Wartortle" && r.sky2 < 1.5, JSON.stringify(r));
+});
+
+test("Carry: a catch sharing the carry's type scores higher", async (page, check) => {
+  await tower(page);
+  const r = await page.evaluate(() => {
+    const carry = mon(6, 20, 1, 0); carry._isStarter = true; state.team = [carry, mon(25, 10, 1, 0)];
+    return { flying: __t.towerTraitBonus(["Flying"]), water: __t.towerTraitBonus(["Water"]) };
+  });
+  check(r.flying > r.water, JSON.stringify(r));
+});
+
 run();

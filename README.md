@@ -90,7 +90,7 @@ Settings (`localStorage` keys): `pokelikeBotStarter` (starter name), `pokelikeBo
 
 ### Battle Tower (Normal)
 
-Start a Normal tower run yourself (pick the stage and starter), then turn the bot on. It plays the run:
+Start a Normal tower run yourself, then turn the bot on. On the starter screen it picks Aerodactyl (change it with `localStorage.setItem("pokelikeBotTowerStarter", "Name")`). It plays the run around one carry (the starter):
 it plans each map around that map's boss (the region's three bosses are known from the start), picks relics
 that suit the team's types, prefers catches that complete trait tiers, and sets order and items before each boss.
 When the tower run ends it stops, so you choose the next run. It will not play a Hardcore tower run.

@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = "0.3.0";
+  const VERSION = "0.3.1";
   const OPTIONS = {
     tickMs: 500,
     stuckMs: 25000,
@@ -21,6 +21,7 @@
   const NEW_RUN_RE = /new (run|game|adventure)|start (run|game|adventure)|^\s*(play|start|begin|adventure|story)\b/i;
   const AVOID_TITLE_RE = /continue|ranked|endless|weekly|challenge|daily|soul|spire|pokechain|advent|league|tower|monotype|settings|patch|credits|account|sign|login|pokedex|hall|shop|profile|achiev/i;
   const AVOID_TRAINER_RE = /back|cancel|home|menu/i;
+  const TOWER_STARTER_KEY = "pokelikeBotTowerStarter"; // tower starter; default Aerodactyl
   const STARTER_KEY = "pokelikeBotStarter"; // change later via localStorage; default is for testing
   // Region to play: "johto" (Gold/Silver, the default now) or "kanto". Change with
   // localStorage.setItem("pokelikeBotRegion", "kanto").
@@ -194,7 +195,10 @@
         if (mv && withM && Number(mv.power) > 0) metronomeOff = 1.2 * Number(withM.power || 0) / Number(mv.power);
       } catch (_) {}
       const carry = (() => { try { return carryScore({ id: m.speciesId, name: m.name, baseStats: statsOf(m.speciesId) }); } catch (_) { return 0; } })();
-      const gymW = plan ? plan.rows[idx].weight : undefined;
+      let gymW = plan ? plan.rows[idx].weight : undefined;
+      // Tower: everything goes to the one carry; the rest of the team is backup.
+      const tc = isTower() ? towerCarry() : null;
+      if (tc && gymW != null) gymW *= m === tc ? 2 : 0.5;
       return {
         ...itemMatchup(m, mv, foes),
         // Items mostly belong on the carry: the weight leans toward fast, hard-hitting Pokemon.
@@ -1381,15 +1385,27 @@
     for (const m of team || []) for (const t of m?.types || []) c[t] = (c[t] || 0) + 1;
     return c;
   }
-  // Catch bonus in the tower: a type that reaches a new trait tier, and types our relics need.
+  // The tower is won by one carry: the starter (it leads every fight and gets the best relics, items and
+  // moves), or, if the starter is gone, the strongest member by level and carry power.
+  function towerCarry() {
+    const team = (state.team || []).filter(Boolean);
+    if (!team.length) return null;
+    const st = team.find(m => m._isStarter);
+    if (st) return st;
+    return team.slice().sort((a, b) => (b.level || 1) * (1 + 0.3 * carryScore({ id: b.speciesId, name: b.name, baseStats: b.baseStats })) - (a.level || 1) * (1 + 0.3 * carryScore({ id: a.speciesId, name: a.name, baseStats: a.baseStats })))[0];
+  }
+  // Catch bonus in the tower: a type that reaches a new trait tier, a type the carry has (its traits grow
+  // stronger), and types our relics need.
   function towerTraitBonus(types) {
     if (!isTower()) return 0;
     const c = teamTypeCounts(state.team);
+    const carryTypes = towerCarry()?.types || [];
     let v = 0;
     for (const t of types || []) {
       const n = c[t] || 0;
       if ((n + 1) % 2 === 0) v += 0.35; // completes a tier
       else if (n > 0) v += 0.1;         // halfway to the next one
+      if (carryTypes.includes(t)) v += 0.25;
     }
     try {
       const need = typeof PASSIVE_REQUIRED_TYPE !== "undefined" ? PASSIVE_REQUIRED_TYPE : {};
@@ -1401,7 +1417,7 @@
   // count by how much of the team has the type.
   const RELIC_ARCH_W = { damage: 3, xp: 3, heal: 2.2, survive: 2.2, crit: 2, defense: 2, trait: 2, speed: 1.8, start: 1.8, onhit: 1.6, dodge: 1.6, ko: 1.5, stats: 1.5, drops: 1.5, eot: 1.4, status: 1.3, faint: 0.7, charm: 0.3 };
   const RELIC_W = {
-    power_bracer: 4.5, post_combat_lvl: 3.5, lifesteal: 3, sturdy: 3, execute_dmg: 3, crit_overflow: 2.6, rand_start: 2.5,
+    power_bracer: 4.5, post_combat_lvl: 3.5, lead_speed: 2.8, crit_lifesteal: 2.6, crit_boost: 2.6, lifesteal: 3, sturdy: 3, execute_dmg: 3, crit_overflow: 2.6, rand_start: 2.5,
     half_twice: 2.4, ko_maxhp: 2.4, rand_boost: 2.4, bug_relevel: 3.2, exp_share: 3.2, all_half: 0.3, iron_ball: -5,
     shiny_rate: 0.2, legend_catch: 0.3, oval_charm: 0.3,
     ec_boost_levels: 6, ec_catch_level: 2.2 // tower run buffs: Power Surge (+10 levels now), Veteran Scout
@@ -1422,9 +1438,11 @@
     if (id === "no_item_buff") base = 0.5 * team.filter(m => !m.heldItem).length;
     if (/^shiny_/.test(id) && id !== "shiny_rate") base = 1.5 * team.filter(m => m.isShiny).length;
     if (/^legend_/.test(id) && id !== "legend_catch") base = 1.5 * team.filter(m => { try { return LEGENDARY_ID_SET.has(m.speciesId); } catch (_) { return false; } }).length;
+    // One carry wins tower runs, so a relic counts most if it powers the carry's own types.
+    const carryTypes = isTower() ? (towerCarry()?.types || []) : [];
     let fit = 1;
-    if (need) fit = 0.3 + 0.9 * (cnt[need] || 0) / n;
-    else if (syn.length) fit = 0.6 + 0.6 * Math.max(...syn.map(t => (cnt[t] || 0) / n));
+    if (need) fit = carryTypes.includes(need) ? 1.25 : 0.2 + 0.6 * (cnt[need] || 0) / n;
+    else if (syn.length) fit = syn.some(t => carryTypes.includes(t)) ? 1.2 : 0.5 + 0.5 * Math.max(...syn.map(t => (cnt[t] || 0) / n));
     return base * fit;
   }
   // Which relic (or run buff) a card shows: by name, then by the start of its description.
@@ -2347,7 +2365,9 @@
           console.log(`[Pokelike Bot] battle screen was still for ${(idleFor / 1000) | 0}s, clicked "${norm(btn.innerText).slice(0, 30)}"`);
         } else note = "battle running";
       } else if (screen === "starter-screen") {
-        if (!starterPick) { const list = defaultStarters(); starterPick = localStorage.getItem(STARTER_KEY) || list[Math.floor(Math.random() * list.length)]; }
+        let towerStart = false;
+        try { towerStart = isTower() || (typeof endlessState !== "undefined" && !!endlessState && !!endlessState.active); } catch (_) {}
+        if (!starterPick) { const list = defaultStarters(); starterPick = towerStart ? (localStorage.getItem(TOWER_STARTER_KEY) || "Aerodactyl") : (localStorage.getItem(STARTER_KEY) || list[Math.floor(Math.random() * list.length)]); }
         const want = starterPick;
         const cards = clickablesIn(document.getElementById(screen));
         const card = cards.find(el => new RegExp(want.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i").test(haystack(el)));
