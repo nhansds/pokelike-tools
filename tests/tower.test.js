@@ -287,6 +287,18 @@ test("Item pairings: Scope Lens with Dark + crit relics, Quick Claw with the Fly
   check(Object.keys(r.plain).every(k => r.plain[k] === 1) && r.lens1 > r.lens0 && r.claw1 < r.claw0 && r.tailOff < 1.1 && r.tailDef === 0.6, JSON.stringify(r));
 });
 
+test("Rare Candy reward: in the tower it is rated on the carry, not on a fresh low-level catch", async (page, check) => {
+  await tower(page);
+  const r = await page.evaluate(() => {
+    const carry = mon(142, 60, 1, 0); carry._isStarter = true; state.team = [mon(16, 5, 1, 0), carry];
+    const rows = [{ idx: 0, level: 5, weight: 1 }, { idx: 1, level: 60, weight: 1 }];
+    const b = window.__pokelikeBrain;
+    return { all: b.scoreItem("rare_candy", rows, {}).holder, carry: b.scoreItem("rare_candy", __t.itemRowsFor("rare_candy", rows), {}).holder,
+      tm: __t.itemRowsFor("tm_normal", rows).length };
+  });
+  check(r.all === 0 && r.carry === 1 && r.tm === 2, JSON.stringify(r));
+});
+
 test("Snowball: stacking boosts (Power Herb, Wise Glasses) rank with Power Bracer; Sun Stone grows with boost sources", async (page, check) => {
   await tower(page);
   const r = await page.evaluate(() => {

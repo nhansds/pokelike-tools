@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = "0.5.21";
+  const VERSION = "0.5.22";
   const OPTIONS = {
     tickMs: 500,
     stuckMs: 25000,
@@ -214,6 +214,14 @@
         tmTiers: plan ? plan.rows[idx].tmTiers : undefined, syn
       };
     });
+  }
+  // Rows an item is rated on. Tower: a Rare Candy is always used on the carry, so it is rated on the carry too
+  // (rated on a fresh low-level catch, +3 levels looks like a lot, then it goes to the carry anyway).
+  function itemRowsFor(id, rows) {
+    if (!isTower() || id !== "rare_candy") return rows;
+    const tc = towerCarry(), team = (state.team || []).filter(Boolean);
+    const c = rows.filter(h => team[h.idx] === tc);
+    return c.length ? c : rows;
   }
   function itemContext() {
     const b = window.__pokelikeBrain;
@@ -2516,7 +2524,7 @@
       const usable = b.isUsable(id);
       const closeBtn = [...scope.querySelectorAll("button,[role=button],span,div")].filter(visible).find(e => CLOSE_RE.test(e.innerText || e.getAttribute("aria-label") || ""));
       const rows = holderRows();
-      const r = b.scoreItem(id, rows, itemContext());
+      const r = b.scoreItem(id, itemRowsFor(id, rows), itemContext());
       let target = r.holder != null ? rows[r.holder] : null;
       let worth = usable ? r.score > 0 : r.score > 0.5;
       // Tower: Rare Candy always goes to the carry. Levels on a backup (even a fresh low-level catch, where +3
@@ -2863,7 +2871,7 @@
       const rows = holderRows(), ctx = itemContext();
       const ranked = cards.map(c => {
         if (!c.id) return { c, r: { score: -1, holder: null, learned: 0 } };
-        return { c, r: b.scoreItem(c.id, rows, ctx) };
+        return { c, r: b.scoreItem(c.id, itemRowsFor(c.id, rows), ctx) };
       }).sort((x, y) => y.r.score - x.r.score);
       const best = ranked[0];
       const full = bagFull();
@@ -2895,7 +2903,7 @@
         const it = bag[i];
         const id = it?.id;
         if (!id || Date.now() - (bagTried[id] || 0) < 10000) continue;
-        const r = b.scoreItem(id, rows, ctx);
+        const r = b.scoreItem(id, itemRowsFor(id, rows), ctx);
         if (r.holder == null) continue;
         if (!b.isUsable(id)) {
           if (r.score <= 0.5 || typeof equipItemFromBag !== "function") continue;
