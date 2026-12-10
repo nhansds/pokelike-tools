@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = "0.3.3";
+  const VERSION = "0.3.4";
   const OPTIONS = {
     tickMs: 500,
     stuckMs: 25000,
@@ -1417,35 +1417,99 @@
   // count by how much of the team has the type.
   // For a carry, relics that make it hit harder or heal it are best; defensive and status relics come last.
   const RELIC_ARCH_W = { damage: 3.5, heal: 3.2, crit: 2.8, xp: 2.6, ko: 2.4, start: 2.2, stats: 2.2, trait: 2, speed: 2, onhit: 1.8, survive: 1.8, drops: 1.3, defense: 1.2, dodge: 1.2, eot: 1.2, status: 1, faint: 0.5, charm: 0.3 };
-  const RELIC_W = {
-    power_bracer: 4.5, lifesteal: 3.6, execute_dmg: 3.4, crit_lifesteal: 3.4, crit_boost: 3.2, crit_overflow: 3, post_combat_lvl: 3,
-    bug_relevel: 3.2, exp_share: 3.2, half_twice: 2.8, rand_start: 2.8, rand_boost: 2.8, ko_boost: 2.6, dark_splash: 2.6,
-    lead_speed: 2.4, heal_boost: 2.4, sturdy: 2.2, ko_maxhp: 2.2, all_half: 0.3, iron_ball: -5,
-    shiny_rate: 0.2, legend_catch: 0.3, oval_charm: 0.3,
-    ec_boost_levels: 6, ec_catch_level: 2.2 // tower run buffs: Power Surge (+10 levels now), Veteran Scout
+  // Each relic scored by hand from its in-game description, for a team built around one carry.
+  //   v: worth when it fully applies (about 1 = minor, 3 = strong, 4.5 = Power Bracer).
+  //   t: it only works on Pokemon of this type ("Your Flying Pokemon ...") - full value only if the carry has it.
+  //   trait: it works through this type's trait - full value once the team has that trait (tier 1+).
+  //   fast: it pays off when the carry is faster than the enemy (scaled by the carry's base Speed).
+  //   f: worked out from the team (Relic Statue, Prism Scale, ...).
+  const RELIC_TABLE = {
+    // raw damage / attack for everyone
+    power_bracer: { v: 4.5 }, execute_dmg: { v: 3.6 }, onhit_ramp: { v: 3.2 }, eot_atk: { v: 3.2 }, st_energy_root: { v: 2.8 },
+    rand_boost: { v: 2.8 }, half_twice: { v: 2.6 }, rand_start: { v: 2.6 }, booster_energy: { v: 2.6 }, st_sun_stone: { v: 2.6 },
+    ko_boost: { v: 2.4 }, stat_amp: { v: 2.2 }, st_power_weight: { v: 2 }, ko_maxhp: { v: 2 }, st_steel_memory: { v: 2.2 },
+    st_relic_crown: { v: 3.2 }, nerf_punish: { v: 1.4 }, mirror_atk: { v: 1.2 }, z_ground: { v: 2.5, trait: "Ground" },
+    // crits
+    crit_lifesteal: { v: 3.4 }, crit_overflow: { v: 3 }, crit_boost: { v: 3 }, crit_flinch: { v: 2.2 },
+    // healing
+    lifesteal: { v: 3.6 }, berry_juice: { v: 2 }, heal_stats: { v: 1.4 }, absorb_bulb: { v: 1.2 }, heal_boost: { v: 1.2 },
+    // levels
+    exp_share: { v: 4 }, post_combat_lvl: { v: 3 }, z_bug: { v: 2.5, trait: "Bug" }, st_bug_memory: { v: 2.5, trait: "Bug" },
+    // speed (a fast carry hits first)
+    lead_speed: { v: 2.4 }, speed_start: { v: 2.2 }, speed_diff: { v: 2.6, fast: true }, sof_double: { v: 1.8, f: () => startTraitTiers() >= 1 ? 2.4 : 0.8 },
+    flying_speed: { v: 3.2, t: "Flying", fast: true }, flying_stage_dmg: { v: 2.6, f: () => speedSources() ? 3 : 1.2 },
+    st_flying_gem: { v: 2.4, t: "Flying", f: () => speedSources() ? 3 : 1.4 }, st_flying_memory: { v: 3, t: "Flying", fast: true },
+    flying_dodge: { v: 2.6, t: "Flying", fast: true }, z_flying: { v: 2.2, t: "Flying", f: () => speedSources() ? 2.6 : 1 },
+    st_charti_berry: { v: 1.4, t: "Flying" }, blunder_policy: { v: 1 },
+    // survival
+    sturdy: { v: 2.6 }, shield_guard: { v: 2.2 }, clear_amulet: { v: 2.2 }, enemy_recoil: { v: 1.6 }, poison_guard: { v: 1.2 },
+    def_onhit_all: { v: 1.2 }, eot_def: { v: 1 }, slow_armor: { v: 0.8 }, all_half: { v: 0.3 }, spa_specs: { v: 0.8 },
+    debuff_mirror_buff: { v: 1 }, rand_nerf: { v: 1.6 }, enigma_berry: { v: 1.4 }, binding_band: { v: 1 }, fairy_gem: { v: 1 },
+    // Rock
+    st_relic_statue: { v: 3.5, t: "Rock", f: () => statueValue() }, st_rock_gem: { v: 0.8, t: "Rock" }, rock_legacy: { v: 0.8, trait: "Rock" },
+    rock_overcap: { v: 0.6 }, rock_memory: { v: 0.6 },
+    // Fire / Fighting / Normal / Steel / Dark / Dragon / Ground carries
+    fire_start_atk: { v: 2.8, trait: "Fire" }, fire_memory: { v: 2.2, trait: "Fire" }, st_fire_tera: { v: 2.2, trait: "Fire" }, z_fire: { v: 2, trait: "Fire" },
+    fight_dmg: { v: 3.8, t: "Fighting" }, fight_second: { v: 2.2, t: "Fighting" }, fight_def: { v: 2, t: "Fighting" },
+    normal_recoil: { v: 3.4, t: "Normal" }, normal_growhp: { v: 2.6, t: "Normal" }, normal_rest: { v: 2.2, t: "Normal" }, z_normal: { v: 2.4, t: "Normal" },
+    steel_hurt_dmg: { v: 3, t: "Steel" }, dark_splash: { v: 2.8, t: "Dark" }, st_dark_gem: { v: 3, t: "Dark" }, st_dark_tera: { v: 2.4, t: "Dark" }, z_dark: { v: 2.4, t: "Dark" },
+    dragon_first_double: { v: 2.4, t: "Dragon" }, dragon_first_crit: { v: 1.6, t: "Dragon" }, st_dragon_tera: { v: 2.4, t: "Dragon" }, st_dragon_skull: { v: 2, t: "Dragon" },
+    ground_outspeed_dmg: { v: 3.2, t: "Ground", fast: true }, grass_leech: { v: 2.8, t: "Grass" }, elec_chaos: { v: 3, t: "Electric" },
+    // other
+    dmg_cap: { v: 1.8, f: () => 0.6 * Object.keys(teamTypeCounts(state.team)).length }, no_item_buff: { v: 1, f: () => 0.5 * (state.team || []).filter(m => m && !m.heldItem).length },
+    dowsing_machine: { v: 3.5 }, rotom_catalog: { v: 2.5 }, oval_charm: { v: 0.8 }, shiny_rate: { v: 0.2 }, legend_catch: { v: 1.2 },
+    st_big_nugget: { v: 0.2 }, iron_ball: { v: -5 },
+    ec_boost_levels: { v: 6 }, ec_catch_level: { v: 2.2 } // tower run buffs: Power Surge (+10 levels now), Veteran Scout
   };
+  function carryStats() { const c = towerCarry(); return c ? (c.baseStats || statsOf(c.speciesId)) : null; }
+  // Relic Statue: Rock Pokemon attack with DEF instead of ATK (Sp.DEF instead of Sp.ATK). Good only for a carry
+  // whose defense is higher than the attack stat it uses - bad for a hard hitter like Aerodactyl (ATK 105, DEF 65).
+  function statueValue() {
+    const b = carryStats();
+    if (!b) return 1;
+    const phys = (b.atk || 0) >= (b.special || 0);
+    const r = phys ? (b.def || 1) / Math.max(1, b.atk || 1) : (b.spdef || 1) / Math.max(1, b.special || 1);
+    return 0.2 + 3.5 * Math.max(0, Math.min(1, (r - 0.9) / 0.5));
+  }
+  function teamTraitTiers() {
+    try { if (typeof computeTraitTiers === "function") { const t = computeTraitTiers(state.team || [], 0, state.passives || []); if (t && typeof t === "object") return t; } } catch (_) {}
+    const c = teamTypeCounts(state.team), t = {};
+    for (const k in c) t[k] = Math.floor(c[k] / 2);
+    return t;
+  }
+  const startTraitTiers = () => { const t = teamTraitTiers(); return ["Fire", "Flying", "Ground", "Normal", "Fairy"].reduce((a, k) => a + (t[k] || 0), 0); };
+  // Does the team get Speed boosts (Flying trait, Salac Berry, Quick Powder)? Swift Wing and Flying Gem need them.
+  const speedSources = () => (teamTraitTiers().Flying || 0) >= 1 || (state.passives || []).some(p => p.id === "speed_start" || p.id === "lead_speed");
   function relicValue(r) {
     if (!r) return 1;
     const id = r.id;
     const team = (state.team || []).filter(Boolean);
-    const n = Math.max(1, team.length);
-    const cnt = teamTypeCounts(team);
-    let arch = null, need = null, syn = [];
-    try { arch = (typeof PASSIVE_ARCHETYPE !== "undefined" && PASSIVE_ARCHETYPE[id]) || null; } catch (_) {}
-    try { need = (typeof PASSIVE_REQUIRED_TYPE !== "undefined" && PASSIVE_REQUIRED_TYPE[id]) || null; } catch (_) {}
-    try { syn = (typeof PASSIVE_SYNERGY_TYPES !== "undefined" && PASSIVE_SYNERGY_TYPES[id]) || []; } catch (_) {}
-    let base = RELIC_W[id] ?? RELIC_ARCH_W[arch] ?? 1.5;
-    if (r.curse) base = Math.min(base, -3);
-    if (id === "dmg_cap") base = 0.6 * Object.keys(cnt).length;
-    if (id === "no_item_buff") base = 0.5 * team.filter(m => !m.heldItem).length;
-    if (/^shiny_/.test(id) && id !== "shiny_rate") base = 1.5 * team.filter(m => m.isShiny).length;
-    if (/^legend_/.test(id) && id !== "legend_catch") base = 1.5 * team.filter(m => { try { return LEGENDARY_ID_SET.has(m.speciesId); } catch (_) { return false; } }).length;
-    // One carry wins tower runs, so a relic counts most if it powers the carry's own types.
     const carryTypes = isTower() ? (towerCarry()?.types || []) : [];
+    let need = null;
+    try { need = (typeof PASSIVE_REQUIRED_TYPE !== "undefined" && PASSIVE_REQUIRED_TYPE[id]) || null; } catch (_) {}
+    const e = RELIC_TABLE[id];
+    if (e) {
+      let v = e.f ? e.f() : e.v;
+      if (e.fast) { const b = carryStats(); v *= b ? Math.max(0.5, Math.min(1.3, 0.5 + ((b.speed || 60) - 60) / 80)) : 1; }
+      if (e.t) v *= carryTypes.includes(e.t) ? 1 : 0.15;          // only the backups would use it
+      else if (e.trait) v *= (teamTraitTiers()[e.trait] || 0) >= 1 ? 1 : 0.35;
+      else if (need) v *= carryTypes.includes(need) ? 1 : 0.2;
+      if (r.curse) v = Math.min(v, -3);
+      return v;
+    }
+    // Not in the table: score by the game's own grouping of the relic.
+    let arch = null, syn = [];
+    try { arch = (typeof PASSIVE_ARCHETYPE !== "undefined" && PASSIVE_ARCHETYPE[id]) || null; } catch (_) {}
+    try { syn = (typeof PASSIVE_SYNERGY_TYPES !== "undefined" && PASSIVE_SYNERGY_TYPES[id]) || []; } catch (_) {}
+    let base = RELIC_ARCH_W[arch] ?? 1.5;
+    if (r.curse) base = Math.min(base, -3);
+    if (/^shiny_/.test(id)) base = 1.5 * team.filter(m => m.isShiny).length;
+    if (/^legend_/.test(id)) base = 1.5 * team.filter(m => { try { return LEGENDARY_ID_SET.has(m.speciesId); } catch (_) { return false; } }).length;
+    const cnt = teamTypeCounts(team), n = Math.max(1, team.length);
     let fit = 1;
-    if (need) fit = carryTypes.includes(need) ? 1.25 : 0.2 + 0.6 * (cnt[need] || 0) / n;
-    // Relics with only "synergy" types work for every Pokemon (Big Root, Muscle Band): a type match is a bonus.
-    else if (syn.length) fit = syn.some(t => carryTypes.includes(t)) ? 1.2 : isTower() ? 1 : 0.5 + 0.5 * Math.max(...syn.map(t => (cnt[t] || 0) / n));
+    if (need) fit = carryTypes.includes(need) ? 1 : 0.2;
+    else if (/^st_/.test(id) && syn.length === 1) fit = carryTypes.includes(syn[0]) ? 1 : 0.3; // starting relics mostly say "Your <type> Pokemon"
+    else if (syn.length && !isTower()) fit = 0.5 + 0.5 * Math.max(...syn.map(t => (cnt[t] || 0) / n));
     return base * fit;
   }
   // Which relic (or run buff) a card shows: by name, then by the start of its description.

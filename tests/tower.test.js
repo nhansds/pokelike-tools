@@ -17,6 +17,9 @@ const tower = (page, extra = {}) => page.evaluate(extra => {
     { id: "fire_amp", name: "Flame Plate", retired: true, desc: "Fire Pokémon deal +10% damage per positive ATK stage" },
     { id: "all_half", name: "Lax Incense", desc: "Your Pokémon deal −50% damage and take −50% damage." },
     { id: "iron_ball", name: "Iron Ball", curse: true, desc: "Cursed relic." },
+    { id: "st_relic_statue", name: "Relic Statue", desc: "Your Rock Pokémon use DEF instead of ATK." },
+    { id: "st_flying_memory", name: "Flying Memory", desc: "On turn 1, if your active Flying Pokémon is faster, it attacks again." },
+    { id: "st_charti_berry", name: "Charti Berry", desc: "Your Flying Pokémon take −50% damage from Electric, Ice and Rock moves." },
     { id: "lifesteal", name: "Big Root", desc: "Each time your Pokémon hit an enemy, they heal 20% of the damage dealt." },
     { id: "crit_boost", name: "Muscle Band", desc: "Your Pokémon get +10% crit chance." },
     { id: "def_onhit_all", name: "Hard Stone", desc: "Each time one of your Pokémon takes damage, +1 DEF." },
@@ -117,6 +120,19 @@ test("Carry: attack and healing relics beat defensive ones, even when the defens
     return { bracer: v("power_bracer"), root: v("lifesteal"), band: v("crit_boost"), stone: v("def_onhit_all") };
   });
   check(r.bracer > r.root && r.root > r.stone && r.band > r.stone, JSON.stringify(r));
+});
+
+test("Starting relics: Aerodactyl (ATK 105, DEF 65) takes Flying Memory, not Relic Statue; Onix (DEF 160) wants Relic Statue", async (page, check) => {
+  await tower(page);
+  const r = await page.evaluate(() => {
+    const v = id => __t.relicValue(PASSIVE_ITEM_POOL.find(p => p.id === id));
+    const a = mon(142, 5, 1, 0); a._isStarter = true; state.team = [a];
+    const out = { aStatue: v("st_relic_statue"), aMemory: v("st_flying_memory"), aCharti: v("st_charti_berry") };
+    const o = mon(95, 5, 1, 0); o._isStarter = true; state.team = [o];
+    out.oStatue = v("st_relic_statue"); out.oMemory = v("st_flying_memory");
+    return out;
+  });
+  check(r.aMemory > r.aCharti && r.aCharti > r.aStatue && r.aStatue < 0.5 && r.oStatue > 3 && r.oStatue > r.oMemory, JSON.stringify(r));
 });
 
 run();

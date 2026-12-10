@@ -28,7 +28,7 @@ function fakeGame() {
     74:["Geodude",["Rock","Ground"],bs(40,80,100,20,30,30)], 95:["Onix",["Rock","Ground"],bs(35,45,160,70,30,45)],
     65:["Alakazam",["Psychic"],bs(55,50,45,120,135,95)], 135:["Jolteon",["Electric"],bs(65,65,60,130,110,95)], 76:["Golem",["Rock","Ground"],bs(80,120,130,45,55,65)],
     87:["Dewgong",["Water","Ice"],bs(90,70,80,70,70,95)], 131:["Lapras",["Water","Ice"],bs(130,85,80,60,85,95)], 68:["Machamp",["Fighting"],bs(90,130,80,55,65,85)],
-    150:["Mewtwo",["Psychic"],bs(106,110,90,130,154,90)],
+    150:["Mewtwo",["Psychic"],bs(106,110,90,130,154,90)], 142:["Aerodactyl",["Rock","Flying"],bs(80,105,65,130,60,75)],
   };
   const D = {};
   for (const [id, [name, types, baseStats]] of Object.entries(dex)) D[id] = { name, types, baseStats };
