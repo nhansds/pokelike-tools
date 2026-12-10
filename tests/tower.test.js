@@ -499,6 +499,36 @@ test("Collecting only on cleared stages: no Pokedex or shiny bonus on the first 
   check(r.s3.c && r.s3.dex > 0 && r.s3.shiny === 1 && !r.s4.c && r.s4.dex === 0 && r.s4.shiny === 0 && r.s4relic === 1, JSON.stringify(r));
 });
 
+test("Catches played on the game engine: card added (or in a member's place) in its evolved form, vs the next and last boss", async (page, check) => {
+  await tower(page, { mapIdx: 0 });
+  const r = await page.evaluate(() => {
+    const carry = mon(142, 20, 1, 1); carry._isStarter = true; state.team = [carry, mon(74, 20, 1, 1)]; state.passives = [];
+    let seed = 5;
+    const pow = arr => arr.reduce((t, m) => t + (m.baseStats.special + m.baseStats.atk + m.baseStats.hp) * m.level, 0);
+    const fake = { getRngSeed: () => seed, seedRng: s => { seed = s; }, computeTraitTiers: () => ({}), buildTraitsConfig: (a) => ({ a }),
+      resolveEvoForLevel: (id, l) => (id === 25 && l >= 30 ? 26 : id),
+      runBattle: (p, e, bag, ei, x, cfg, rel) => {
+        const u = (seed % 1000) / 1000, bonus = (rel || []).some(q => q.id === "power_bracer") ? 1.3 : 1;
+        const won = pow(p) * bonus * (0.7 + 0.6 * u) > pow(e);
+        e.forEach(m => { m.maxHp = m.maxHp || 100; m.currentHp = won ? 0 : m.maxHp; }); p.forEach(m => { if (!won) m.currentHp = 0; });
+        return { playerWon: won, pTeam: p, eTeam: e };
+      } };
+    Object.assign(window, fake);
+    const pika = { id: 25, name: "Pikachu", level: 20, types: ["Electric"] }, pidgey = { id: 16, name: "Pidgey", level: 20, types: ["Normal", "Flying"] };
+    const out = {
+      evo: [__t.catchCandidate(pika, 20).speciesId, __t.catchCandidate(pika, 35).speciesId],
+      pika: __t.catchMeasured(pika), pidgey: __t.catchMeasured(pidgey), swap: __t.catchMeasured(pidgey, 1),
+      bosses: __t.catchMeasureContext()?.list.map(c => [c.name, c.add, c.w]),
+      blend: __t.catchPickValue(1, pika)
+    };
+    for (const k of Object.keys(fake)) delete window[k];
+    out.seed = seed;
+    return out;
+  });
+  check(r.evo[0] === 25 && r.evo[1] === 26 && r.pika != null && r.pidgey != null && r.pika > r.pidgey && r.swap < r.pidgey && r.bosses && r.bosses.length === 2
+    && Math.abs(r.blend.v - (0.5 * 1 + 0.5 * r.pika)) < 1e-9 && r.seed === 5, JSON.stringify(r));
+});
+
 test("Snowball: stacking boosts (Power Herb, Wise Glasses) rank with Power Bracer; Sun Stone grows with boost sources", async (page, check) => {
   await tower(page);
   const r = await page.evaluate(() => {

@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = "0.5.31";
+  const VERSION = "0.5.32";
   const OPTIONS = {
     tickMs: 500,
     stuckMs: 25000,
@@ -990,7 +990,7 @@
   // Each of the 12 runs uses a fixed seed, so two calls differ only by what was changed (paired comparison).
   function gameSim(foes, healed, order, trainer, opts = {}) {
     if (!gameSimReady() || !foes || !foes.length || !foes.every(f => f.baseStats)) return null;
-    const team = (state.team || []).filter(Boolean);
+    const team = (opts.team || state.team || []).filter(Boolean);
     if (!team.length) return null;
     const passives = opts.passives || state.passives || [];
     const key = JSON.stringify([order, healed, team.map(m => [m.speciesId, m.level, m.currentHp, m.heldItem?.id, m.moveTier]), foes.map(f => [f.speciesId, f.level, f.heldItem?.id, f.currentHp]), passives.map(p => p.id), opts.tierAdd || null, opts.levelAdd || 0]);
@@ -2173,6 +2173,128 @@
     ctx.tiers.set(type, v);
     return v;
   }
+  // ---- Catches measured with the game's engine (tower) ----
+  // Each catch card is played into the boss fights ahead: the next boss and the region's last boss, with the
+  // card added to the team (or in place of a member when the team is full), in the form it will have at that
+  // level (resolveEvoForLevel), with its line's permanent stat buffs. The gain over our team as it is counts
+  // in Power Bracer units: Bracer's gain in the same fight = CATCH_PB_POINTS catch points.
+  // Fights are played as a contest: when the boss is lost at today's levels our team (and the card) are played
+  // some levels up, about the levels we would have by then; when it is won every time, the boss is played up.
+  const CATCH_PB_POINTS = 2.5;
+  let catchMeasureCtx = null;
+  function catchTemplate() {
+    const team = (state.team || []).filter(Boolean), carry = towerCarry();
+    return team.find(m => m !== carry) || carry || team[0] || null;
+  }
+  // A team member as the game would make it for `card` at level lvl (moves come from species, types and move
+  // tier at fight time, so a cleaned copy of a teammate with the new species is enough).
+  function catchCandidate(card, lvl) {
+    const tpl = catchTemplate();
+    if (!tpl || !card || card.id == null) return null;
+    let fid = card.id;
+    try { if (typeof resolveEvoForLevel === "function") { const f = resolveEvoForLevel(card.id, lvl); if (typeof f === "number") fid = f; } } catch (_) {}
+    const d = dexById(fid) || dexById(card.id);
+    const bs = statsOf(fid) || d?.baseStats || card.bs;
+    if (!bs) return null;
+    const c = cloneMon(tpl);
+    for (const k of Object.keys(c)) if (k.startsWith("_") || /^(tmMove|statBuffs|heldItem|isAurora|augment|mega|fusion)/i.test(k)) delete c[k];
+    const team = (state.team || []).filter(Boolean), carry = towerCarry();
+    const tiers = team.filter(m => m !== carry).map(m => m.moveTier ?? 1);
+    Object.assign(c, { speciesId: fid, name: d?.name || card.name, types: fid === card.id && card.types?.length ? [...card.types] : [...(d?.types || card.types || [])],
+      baseStats: { ...bs }, level: lvl, moveTier: tiers.length ? Math.min(...tiers) : 1, heldItem: null, isShiny: !!card.shiny, _uid: -1 - Math.floor(Math.random() * 1e9) });
+    try {
+      if (typeof loadPersistentBuffs === "function" && typeof getEvoLineRoot === "function") {
+        const buf = loadPersistentBuffs()[getEvoLineRoot(fid)];
+        if (buf && Object.keys(buf).length) c.statBuffs = { ...buf };
+      }
+    } catch (_) {}
+    const hp = typeof calcHp === "function" ? calcHp(bs.hp, lvl) : Math.floor(((bs.hp || 50) * lvl) / 50) + lvl + 10;
+    c.maxHp = Math.max(1, Math.floor(hp * (1 + 0.05 * (c.statBuffs?.hp || 0))));
+    c.currentHp = c.maxHp;
+    return c;
+  }
+  // One boss as a measuring context: the fight shifted to a contest, our team's order, base result, Bracer's gain.
+  function catchBossCtx(g) {
+    const foes0 = g && g.team && g.team.length ? g.team : null;
+    if (!foes0 || !foes0.every(f => f.baseStats)) return null;
+    const team = (state.team || []).filter(Boolean);
+    const order = bestOrder(foes0, true)?.order;
+    if (!order || order.length !== team.length) return null;
+    const tr = g.trainer || foes0.trainer, mine = state.passives || [];
+    const sim = (t, foes, list) => gameSim(foes, true, t.order || order, tr, { team: t.team || t, passives: list || mine });
+    let add = 0, foes = foes0, base = sim(team, foes);
+    if (!base) return null;
+    if (base.wonShare < 0.15) {
+      for (const a of [4, 8, 12, 16, 24, 32]) {
+        const x = sim(team.map(m => shiftLevel(m, a)), foes); if (!x) break;
+        add = a; base = x; if (x.wonShare >= 0.15) break;
+      }
+    } else if (base.wonShare > 0.85) {
+      for (const st of [5, 10, 15, 20, 30, 40]) {
+        const f2 = foes0.map(f => shiftLevel(f, st)); f2.trainer = foes0.trainer;
+        const x = sim(team, f2); if (!x) break;
+        foes = f2; base = x; if (x.wonShare <= 0.85) break;
+      }
+    }
+    const ours = add ? team.map(m => shiftLevel(m, add)) : team.map(m => m);
+    const pb = (typeof PASSIVE_ITEM_POOL !== "undefined" ? PASSIVE_ITEM_POOL : []).find(x => x.id === "power_bracer") || { id: "power_bracer" };
+    const hasPb = mine.some(x => x.id === "power_bracer");
+    const other = sim(ours, foes, hasPb ? mine.filter(x => x.id !== "power_bracer") : [...mine, pb]);
+    const b0 = keyOfSim(base);
+    if (!other) return null;
+    const pbGain = hasPb ? b0 - keyOfSim(other) : keyOfSim(other) - b0;
+    if (!(pbGain > 0.05)) return null;
+    return { name: g.name, foes, add, order, ours, base: b0, pbGain, run: t => { const x = sim(t, foes); return x ? keyOfSim(x) : null; }, cache: new Map() };
+  }
+  function catchMeasureContext() {
+    if (!isTower() || !gameSimReady()) return null;
+    const bosses = towerBosses(), i = towerMapIndex();
+    const next = bosses[i], last = bosses[bosses.length - 1];
+    if (!next) return null;
+    const ck = JSON.stringify([i, bosses.map(g => g.name), (state.team || []).map(m => m && [m.speciesId, m.level, m.heldItem?.id]), (state.passives || []).map(p => p.id)]);
+    if (catchMeasureCtx && catchMeasureCtx.ck === ck) return catchMeasureCtx;
+    const list = [];
+    try { const c = catchBossCtx(next); if (c) list.push({ ...c, w: last && last !== next ? 0.6 : 1 }); } catch (_) {}
+    try { if (last && last !== next) { const c = catchBossCtx(last); if (c) list.push({ ...c, w: 0.4 }); } } catch (_) {}
+    if (list.length === 1) list[0].w = 1;
+    catchMeasureCtx = { ck, list };
+    return catchMeasureCtx;
+  }
+  // Measured worth of catching card (replace = team index it takes the place of, or null to add it), in catch
+  // points; null when nothing could be measured.
+  function catchMeasured(card, replace = null) {
+    if (!card || card.id == null) return null;
+    const ctx = catchMeasureContext();
+    if (!ctx || !ctx.list.length) return null;
+    let v = 0, w = 0;
+    for (const c of ctx.list) {
+      const key = `${card.id}:${card.level}:${card.shiny ? 1 : 0}:${replace}`;
+      let g = c.cache.get(key);
+      if (g === undefined) {
+        g = null;
+        const cand = catchCandidate(card, Math.max(1, (card.level || 1) + c.add));
+        if (cand) {
+          let team, order;
+          if (replace == null) { team = [...c.ours, cand]; order = [...c.order, c.ours.length]; }
+          else { team = c.ours.slice(); team[replace] = cand; order = c.order; }
+          const x = c.run({ team, order });
+          if (x != null) g = Math.max(-4, Math.min(8, CATCH_PB_POINTS * (x - c.base) / c.pbGain));
+        }
+        c.cache.set(key, g);
+      }
+      if (g != null) { v += c.w * g; w += c.w; }
+    }
+    return w > 0 ? v / w : null;
+  }
+  // Catch value for picking: half the hand score's fight part, half the measurement, plus what isn't about
+  // fights (Pokedex, shiny collecting).
+  function catchPickValue(hand, card, replace = null) {
+    let m = null;
+    try { m = catchMeasured(card, replace); } catch (_) { m = null; }
+    if (m == null) return { v: hand, hand, m: null };
+    const extra = (card.shiny ? shinyBonus() : 0) + (card.newDex ? dexBonus() : 0);
+    return { v: 0.5 * (hand - extra) + 0.5 * m + extra, hand, m };
+  }
   // Relic value for picking: hand value blended with the measurement when there is one.
   function relicPickValue(r) {
     const hand = relicValue(r);
@@ -3151,18 +3273,24 @@
         const { gyms, next } = gymsAndNext();
         const rows = tradeTeamRows();
         // Never the tower carry: the run is built around it (relics, items, passives).
-        const gainOf = c => Math.max(...team6.map((m, i) => isCarryAt(i) ? -Infinity : catchTotal(b.scoreCatch(c, rows.filter((_, k) => k !== i), gyms, next, typeMult), c) - REPLACE_PER_LEVEL * Math.max(0, (m.level || 5) - c.level) - keepValue(i)));
+        // Hand gain for every member it could replace; the two best are also played on the game's engine
+        // (catchMeasured with the card in that member's place) and the two are blended.
+        const handGains = c => team6.map((m, i) => {
+          if (isCarryAt(i)) return null;
+          const v = catchTotal(b.scoreCatch(c, rows.filter((_, k) => k !== i), gyms, next, typeMult), c) - REPLACE_PER_LEVEL * Math.max(0, (m.level || 5) - c.level);
+          return { c, i, v, hand: v - keepValue(i) };
+        }).filter(Boolean);
+        const options = c => handGains(c).sort((x, y) => y.hand - x.hand).map((o, k) => {
+          const pv = k < 2 ? catchPickValue(o.hand, c, o.i) : { v: o.hand, m: null };
+          return { ...o, gain: pv.v, m: pv.m };
+        });
+        const gainOf = c => Math.max(...options(c).map(o => o.gain), -Infinity);
         const rr = tryReroll(cards, gainOf);
         if (rr) return rr;
         let best = null;
-        for (const c of cards) for (let i = 0; i < team6.length; i++) {
-          if (isCarryAt(i)) continue;
-          const rest = rows.filter((_, k) => k !== i);
-          const v = catchTotal(b.scoreCatch(c, rest, gyms, next, typeMult), c) - REPLACE_PER_LEVEL * Math.max(0, (team6[i].level || 5) - c.level);
-          const gain = v - keepValue(i);
-          if (!best || gain > best.gain) best = { c, i, v, gain };
-        }
-        if (best) console.log(`[Pokelike Bot] catch with a full team -> best: ${best.c.name} Lv${best.c.level} for ${team6[best.i].name} Lv${team6[best.i].level} (offer ${best.v.toFixed(2)} vs keep ${(best.v - best.gain).toFixed(2)}, gain ${best.gain.toFixed(2)})`);
+        for (const c of cards) for (const o of options(c)) if (!best || o.gain > best.gain) best = o;
+        if (best) console.log(`[Pokelike Bot] catch with a full team -> best: ${best.c.name} Lv${best.c.level} for ${team6[best.i].name} Lv${team6[best.i].level} (offer ${best.v.toFixed(2)} vs keep ${(best.v - best.hand).toFixed(2)}, hand gain ${best.hand.toFixed(2)}${best.m != null ? `, fight ${best.m.toFixed(2)}` : ""}, gain ${best.gain.toFixed(2)})`);
+        if (best) logDecision("catch-swap", [{ n: `${best.c.name} L${best.c.level} for ${team6[best.i].name}${best.m != null ? "~" : ""}`, v: best.gain }], best.gain >= REPLACE_MARGIN ? best.c.name : "fled");
         if (best && best.gain >= REPLACE_MARGIN) {
           pendingRelease = { uid: team6[best.i]._uid ?? null, name: team6[best.i].name, idx: best.i, at: Date.now() };
           caughtAt = Date.now(); lastActionAt = Date.now();
@@ -3176,14 +3304,15 @@
       const team = (state.team || []).filter(Boolean).map(m => ({ name: m.name, types: m.types || [], level: m.level, bst: finalBst(m.speciesId) }));
       const gyms = gymList().concat(eliteList()); // the Elite Four and the Champion count as later "gyms"
       const next = Math.min(gymStart(), Math.max(gyms.length - 1, 0));
-      const scoreOf = c => catchTotal(b.scoreCatch(c, team, gyms, next, typeMult), c);
+      const scoreOf = c => catchPickValue(catchTotal(b.scoreCatch(c, team, gyms, next, typeMult), c), c).v;
       const rr = tryReroll(cards, scoreOf);
       if (rr) return rr;
-      const ranked = cards.map(c => { const r = b.scoreCatch(c, team, gyms, next, typeMult); const tb = towerTraitBonus(c.types, c.traitInfo, c); return { c, r: { ...r, score: catchTotal(r, c), traits: tb } }; }).sort((x, y) => y.r.score - x.r.score);
+      const ranked = cards.map(c => { const r = b.scoreCatch(c, team, gyms, next, typeMult); const tb = towerTraitBonus(c.types, c.traitInfo, c); const pv = catchPickValue(catchTotal(r, c), c); return { c, r: { ...r, score: pv.v, hand: pv.hand, m: pv.m, traits: tb } }; }).sort((x, y) => y.r.score - x.r.score);
+      if (catchMeasureCtx && ranked.some(x => x.r.m != null)) console.log(`[Pokelike Bot] catches played on the game's engine vs ${catchMeasureCtx.list.map(c => `${c.name}${c.add ? ` (us +${c.add} levels)` : ""}`).join(" and ")} (Power Bracer = ${CATCH_PB_POINTS})`);
       console.log(`[Pokelike Bot] catch (next gym: ${gyms[next]?.type || "?"}) -> ` + ranked.map(({ c, r }) =>
-        `${c.name}${c.shiny ? " SHINY" : ""} [${c.types.join("/")}] ${r.score.toFixed(2)} (carry ${(r.carry || 0).toFixed(2)}, potential ${r.potential.toFixed(2)}, coverage ${r.coverage.toFixed(2)}, defense ${r.defense.toFixed(2)}, learned ${r.learned.toFixed(2)}${r.traits ? `, traits ${r.traits.toFixed(2)}` : ""}${c.traitInfo ? ` [${c.traitInfo.map(x => `${x.type} ${x.have}/${x.next}${x.isNew ? " NEW T" + x.tier : ""}`).join(", ")}]` : ""})`).join(" | ") + ` => ${ranked[0].c.name}`);
+        `${c.name}${c.shiny ? " SHINY" : ""} [${c.types.join("/")}] ${r.score.toFixed(2)}${r.m != null ? ` (hand ${r.hand.toFixed(2)}, fight ${r.m.toFixed(2)})` : ""} (carry ${(r.carry || 0).toFixed(2)}, potential ${r.potential.toFixed(2)}, coverage ${r.coverage.toFixed(2)}, defense ${r.defense.toFixed(2)}, learned ${r.learned.toFixed(2)}${r.traits ? `, traits ${r.traits.toFixed(2)}` : ""}${c.traitInfo ? ` [${c.traitInfo.map(x => `${x.type} ${x.have}/${x.next}${x.isNew ? " NEW T" + x.tier : ""}`).join(", ")}]` : ""})`).join(" | ") + ` => ${ranked[0].c.name}`);
       const best = ranked[0];
-      logDecision("catch", ranked.map(({ c, r }) => ({ n: `${c.name}${c.shiny ? "*" : ""} L${c.level}${r.traits ? " t" + r.traits.toFixed(2) : ""}`, v: r.score })), best.c.name, { rerolls: Object.values(rerollCount).reduce((a, n) => a + n, 0) });
+      logDecision("catch", ranked.map(({ c, r }) => ({ n: `${c.name}${c.shiny ? "*" : ""}${r.m != null ? "~" : ""} L${c.level}${r.traits ? " t" + r.traits.toFixed(2) : ""}`, v: r.score })), best.c.name, { rerolls: Object.values(rerollCount).reduce((a, n) => a + n, 0) });
       caughtAt = Date.now(); lastActionAt = Date.now();
       clickEl(best.c.el);
       b.recordCatch(best.c.name, best.c.types);

@@ -52,6 +52,11 @@ and starts the next run by itself after a win or a loss.
   boss, with and without it, and scaled against Power Bracer. Its value is half that measurement and half a
   hand-set score (which also covers later fights). Relics that act outside fights (levels, XP, catches,
   shinies) keep the hand-set score. Measured relics are marked `~` in the log.
+- **Catches (tower):** each catch card is also played on the game's engine against the next boss and the
+  region's last boss: added to the team, or with a full team in place of the two members it would most likely
+  replace (never the carry). It is played in the form it will have at that level and with its line's permanent
+  stat buffs. The gain counts in Power Bracer units (Bracer = 2.5 catch points) and is blended half and half
+  with the hand score. Measured catches are marked `~` in the log.
 - **Levels (tower):** route planning plays the next boss on the game's engine with the team 0-24 levels higher, so
   a path's trainer and battle levels count by what they really do against that boss. When the boss is lost at
   today's levels, catch nodes count much less. Relics and passives are measured against a fight that is a
