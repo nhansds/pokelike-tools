@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = "0.3.8";
+  const VERSION = "0.3.9";
   const OPTIONS = {
     tickMs: 500,
     stuckMs: 25000,
@@ -345,7 +345,7 @@
   }
   let warnedNoTypes = false;
   let elitePrepDone = null;
-  let towerRun = false;
+  let towerRun = false, lastTowerTag = null, lastTeam = null;
   const REROLL_MAX_PER_CARD = 3, REROLL_MAX_PER_NODE = 6; // safety caps in case rerolls are unlimited
   let chosenArranged = null; // node whose team order was already decided
   let lastArrange = null;    // { nodeId, text }: what the bot did with the order before this node (for the fight log)
@@ -1833,6 +1833,29 @@
       localStorage.setItem(FIGHTS_KEY, JSON.stringify(all));
     } catch (e) { console.warn("[Pokelike Bot] could not save fights", e); }
   }
+  // ---- Tower log: where in the tower, which relics/traits/carry, and every relic/catch decision ----
+  const DECISIONS_KEY = "pokelikeBotDecisions";
+  function towerWhere() {
+    try { return `${endlessState.stageNumber}-${endlessState.regionNumber}-${(endlessState.mapIndexInRegion || 0) + 1}`; } catch (_) { return "?"; }
+  }
+  function towerTag() {
+    if (!isTower()) return null;
+    const tiers = teamTraitTiers();
+    return {
+      at: towerWhere(),
+      carry: towerCarry()?.name || null,
+      relics: (state.passives || []).map(p => p.name || p.id),
+      traits: Object.entries(tiers).filter(([, v]) => v > 0).map(([k, v]) => `${k}${v}`).join(" ")
+    };
+  }
+  function logDecision(kind, options, chose, extra) {
+    try {
+      const list = JSON.parse(localStorage.getItem(DECISIONS_KEY) || "[]");
+      list.push({ t: new Date().toISOString(), run: state?.runSeed, kind, tower: isTower() ? towerWhere() : null, map: state?.currentMap,
+        options: (options || []).map(o => ({ n: o.n, v: o.v == null ? null : Math.round(o.v * 100) / 100 })), chose, ...(extra || {}) });
+      localStorage.setItem(DECISIONS_KEY, JSON.stringify(list.slice(-400)));
+    } catch (_) {}
+  }
   function installFightLogger() {
     if (typeof window.runBattleScreen !== "function" || window.__pokelikeBotOrigRunBattleScreen) return;
     const orig = window.runBattleScreen;
@@ -1847,6 +1870,8 @@
           enemy: (enemyTeam || []).map(row), mine: (state.team || []).map(row), result: "pending",
           order: lastArrange && lastArrange.nodeId === state.currentNode?.id ? lastArrange.text : "not checked"
         };
+        const tt = towerTag();
+        if (tt) { entry.tower = tt; if (entry.boss) entry.label = entry.label || nextGym()?.name || "boss"; }
         const b = window.__pokelikeBrain;
         entry.xv = 3;
         try { entry.x = b ? b.features({ mine: teamRows(), enemy: (enemyTeam || []).map(rowOf), boss: !!rest[0] }, typeMult) : null; } catch (_) { entry.x = null; }
@@ -2231,13 +2256,17 @@
         const offer = cards.find(c => !mine.includes(c));
         const worst = mine.filter(c => !c.r?.curse).sort((a, b) => a.v - b.v)[0];
         console.log(`[Pokelike Bot] relic slots full -> new ${offer ? offer.name + " " + offer.v.toFixed(2) : "?"} vs ` + mine.map(c => `${c.name} ${c.v.toFixed(2)}`).join(" | "));
-        if (offer && worst && offer.v > worst.v + 0.5) return click(worst.el, `relic: dropped ${worst.name} for ${offer.name}`);
-        if (skip) return click(skip, `relic: kept ours, skipped ${offer ? offer.name : "the new one"}`);
+        const opts = (offer ? [{ n: "NEW " + offer.name, v: offer.v }] : []).concat(mine.map(c => ({ n: c.name, v: c.v })));
+        if (offer && worst && offer.v > worst.v + 0.5) { logDecision("relic-replace", opts, `${offer.name} for ${worst.name}`); return click(worst.el, `relic: dropped ${worst.name} for ${offer.name}`); }
+        if (skip) { logDecision("relic-replace", opts, "kept"); return click(skip, `relic: kept ours, skipped ${offer ? offer.name : "the new one"}`); }
         return "relic: waiting for you";
       }
       const ranked = cards.slice().sort((a, b) => b.v - a.v);
       console.log(`[Pokelike Bot] relic -> ` + ranked.map(c => `${c.name}${c.r?.id ? " (" + c.r.id + ")" : ""} ${c.v.toFixed(2)}`).join(" | ") + ` => ${ranked[0].v > 0 || !skip ? ranked[0].name : "skip"}`);
-      if (ranked[0].v <= 0 && skip) return click(skip, "relic: none worth it, skipped");
+      const opts = ranked.map(c => ({ n: c.name, v: c.v }));
+      const first = !(state.passives || []).length;
+      if (ranked[0].v <= 0 && skip) { logDecision(first ? "relic-start" : "relic", opts, "skip"); return click(skip, "relic: none worth it, skipped"); }
+      logDecision(first ? "relic-start" : "relic", opts, ranked[0].name, { carry: towerCarry()?.name });
       return click(ranked[0].el, `relic: ${ranked[0].name}`);
     }
 
@@ -2257,6 +2286,7 @@
       rerollCount[pick.i] = (rerollCount[pick.i] || 0) + 1;
       rerollAt = Date.now(); lastActionAt = Date.now();
       clickEl(cardRerollBtn(pick.c.el));
+      logDecision("reroll", scored.map(x => ({ n: x.c.name, v: x.v })), pick.c.name);
       console.log(`[Pokelike Bot] catch: rerolled ${pick.c.name} (${pick.v.toFixed(2)}), keeping ${best.c.name} (${best.v.toFixed(2)}) as the best so far`);
       return `catch: rerolled ${pick.c.name}`;
     }
@@ -2308,6 +2338,7 @@
       console.log(`[Pokelike Bot] catch (next gym: ${gyms[next]?.type || "?"}) -> ` + ranked.map(({ c, r }) =>
         `${c.name} [${c.types.join("/")}] ${r.score.toFixed(2)} (carry ${(r.carry || 0).toFixed(2)}, potential ${r.potential.toFixed(2)}, coverage ${r.coverage.toFixed(2)}, defense ${r.defense.toFixed(2)}, learned ${r.learned.toFixed(2)}${r.traits ? `, traits ${r.traits.toFixed(2)}` : ""}${c.traitInfo ? ` [${c.traitInfo.map(x => `${x.type} ${x.have}/${x.next}${x.isNew ? " NEW T" + x.tier : ""}`).join(", ")}]` : ""})`).join(" | ") + ` => ${ranked[0].c.name}`);
       const best = ranked[0];
+      logDecision("catch", ranked.map(({ c, r }) => ({ n: `${c.name} L${c.level}${r.traits ? " t" + r.traits.toFixed(2) : ""}`, v: r.score })), best.c.name, { rerolls: Object.values(rerollCount).reduce((a, n) => a + n, 0) });
       caughtAt = Date.now(); lastActionAt = Date.now();
       clickEl(best.c.el);
       b.recordCatch(best.c.name, best.c.types);
@@ -2423,12 +2454,18 @@
         return halt(`reached ${badges} badge(s)`, "good");
       }
 
-      if (screen === "win-screen") return halt("run won");
+      if (screen === "win-screen") { if (towerRun) logDecision("tower-end", [], "won", { at: lastTowerTag?.at, relics: lastTowerTag?.relics, team: lastTeam }); return halt("run won"); }
       if (hasState && isTower()) towerRun = true;
       else if (hasState && screen === "map-screen") towerRun = false;
       if (hasState && towerHardcore()) return halt("this is a Hardcore tower run - the bot only plays Normal tower runs");
       // The bot doesn't start tower runs itself: when one ends, stop and leave the next start to the player.
-      if (screen === "gameover-screen" && towerRun) { towerRun = false; return halt("tower run over - start the next one and turn the bot back on"); }
+      if (screen === "gameover-screen" && towerRun) {
+        towerRun = false;
+        const f = (window.__pokelikeBotFights || []).slice(-1)[0];
+        logDecision("tower-end", [], "lost", { at: lastTowerTag?.at, relics: lastTowerTag?.relics, traits: lastTowerTag?.traits, team: lastTeam, lastFight: f ? `${f.node}${f.label ? ":" + f.label : ""} ${f.result}` : null });
+        return halt("tower run over - start the next one and turn the bot back on");
+      }
+      if (hasState && isTower()) { lastTowerTag = towerTag(); lastTeam = (state.team || []).map(m => `${m.name} L${m.level}${m.heldItem ? " @" + (m.heldItem.name || m.heldItem.id) : ""}`); }
       if (screen === "title-screen" || screen === "trainer-screen") {
         if (localStorage.getItem(AUTO_KEY) === "0") { note = "waiting for you to start a run"; return badge(`Bot on - ${note}`); }
         if (defeats >= OPTIONS.maxAutoRuns) return halt(`${defeats} runs in a row ended before reaching the map, stopping`);
@@ -2650,7 +2687,8 @@
       fights() { return window.__pokelikeBotFights || loadFights(); },
       routes() { try { return JSON.parse(localStorage.getItem(ROUTES_KEY) || "[]"); } catch (_) { return []; } },
       clearRoutes() { localStorage.removeItem(ROUTES_KEY); },
-      clearFights() { window.__pokelikeBotFights = []; localStorage.removeItem(FIGHTS_KEY); },
+      clearFights() { window.__pokelikeBotFights = []; localStorage.removeItem(FIGHTS_KEY); localStorage.removeItem(DECISIONS_KEY); },
+      decisions() { try { return JSON.parse(localStorage.getItem(DECISIONS_KEY) || "[]"); } catch (_) { return []; } },
       brain() { return window.__pokelikeBrain?.summary(); },
       resetBrain() { window.__pokelikeBrain?.reset(); },
       plan() { try { const p = gymPlan(); const bf = bossNode() && nodeFoes(bossNode(), window.__pokelikeBrain); return { gym: p.gym && p.gym.type, sim: simulateGym(bf, false), simHealed: simulateGym(bf, true), team: (state.team || []).map((m, i) => ({ name: m.name, ...p.rows[i] })) }; } catch (e) { return String(e); } },

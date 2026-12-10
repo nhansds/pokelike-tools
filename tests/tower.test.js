@@ -179,8 +179,8 @@ test("Catch reroll: rerolls the weak cards (never the best), then catches the be
     window.__bt = __t.createBot(); window.__bt.start();
   });
   await page.waitForTimeout(12000);
-  const r = await page.evaluate(() => ({ log: window.log, caught: window.caught, st: window.__bt.status(), badge: document.getElementById("pokelike-bot-badge")?.innerText }));
-  check(r.log.length >= 2 && !!r.caught && r.log.every(x => !x.startsWith(r.caught)), JSON.stringify(r));
+  const r = await page.evaluate(() => ({ log: window.log, caught: window.caught, dec: window.__bt.decisions().map(d => `${d.kind}:${d.chose}`) }));
+  check(r.log.length >= 2 && !!r.caught && r.log.every(x => !x.startsWith(r.caught)) && r.dec.filter(x => x.startsWith("reroll")).length === r.log.length && r.dec.includes(`catch:${r.caught}`), JSON.stringify(r));
 });
 
 test("Trait weights: a Flying tier beats a Steel tier; a Flying tier is worth more when Flying Gem is waiting on it", async (page, check) => {

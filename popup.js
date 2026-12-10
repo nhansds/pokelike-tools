@@ -15,15 +15,25 @@ const hhmm=t=>(t||"").slice(11,16);
 function mon(m){const it=m.item||(m.heldItem&&(m.heldItem.name||m.heldItem.id));return `${m.name} L${m.level}${m.hpFrac!=null&&m.hpFrac<1?" "+pc(m.hpFrac)+"%":""}${m.move?" "+m.move.name+"("+m.move.type+" "+m.move.power+")":""}${it?" @"+it:""}`}
 // Short text: only what happened since the last copy. Easy, expected wins are just counted.
 function shortReport(d,since){
-  const fights=(d.fights||[]).filter(f=>!since||f.t>since),routes=(d.routes||[]).filter(r=>!since||r.t>since);
-  const out=[`pokelike bot log since ${since||"start"} — ${fights.length} fights, ${routes.length} route picks`];
+  const fights=(d.fights||[]).filter(f=>!since||f.t>since),routes=(d.routes||[]).filter(r=>!since||r.t>since),decs=(d.decisions||[]).filter(x=>!since||x.t>since);
+  const out=[`pokelike bot log since ${since||"start"} — ${fights.length} fights, ${routes.length} route picks, ${decs.length} decisions`];
   let easy=0;
   for(const f of fights){
     const boring=!f.boss&&f.result==="win"&&(f.pWin==null||f.pWin>0.9);
     if(boring){easy++;continue}
-    out.push(`${hhmm(f.t)} m${f.map} ${f.node}${f.label?":"+f.label:""} ${f.result.toUpperCase()} pred${pc(f.pWin)}${f.simP!=null?" sim"+pc(f.simP):""} | foe: ${(f.enemy||[]).map(mon).join(", ")} | us: ${(f.mine||[]).map(mon).join(", ")}${f.mineAfter?" | after: "+f.mineAfter.join(", "):""}${f.order?" | "+f.order:""}`);
+    const where=f.tower?`T${f.tower.at}`:`m${f.map}`;
+    const ctx=f.tower&&(f.boss||f.result!=="win")?` | carry ${f.tower.carry}, traits ${f.tower.traits||"-"}, relics ${(f.tower.relics||[]).join("/")||"-"}`:"";
+    out.push(`${hhmm(f.t)} ${where} ${f.node}${f.label?":"+f.label:""} ${f.result.toUpperCase()} pred${pc(f.pWin)}${f.simP!=null?" sim"+pc(f.simP):""} | foe: ${(f.enemy||[]).map(mon).join(", ")} | us: ${(f.mine||[]).map(mon).join(", ")}${f.mineAfter?" | after: "+f.mineAfter.join(", "):""}${f.order?" | "+f.order:""}${ctx}`);
   }
   out.push(`(+${easy} easy wins not shown)`);
+  // Tower decisions: relic picks, catches (rerolls are only counted), and how each tower run ended.
+  if(decs.length)out.push("decisions:");
+  for(const x of decs){
+    if(x.kind==="reroll")continue;
+    const at=x.tower?`T${x.tower}`:`m${x.map}`;
+    if(x.kind==="tower-end"){out.push(`${hhmm(x.t)} TOWER RUN ${x.chose.toUpperCase()} at ${x.at} | team ${(x.team||[]).join(" / ")} | relics ${(x.relics||[]).join("/")||"-"} | traits ${x.traits||"-"} | last fight ${x.lastFight||"?"}`);continue}
+    out.push(`${hhmm(x.t)} ${at} ${x.kind}: ${(x.options||[]).map(o=>`${o.n} ${o.v}`).join(" | ")} => ${x.chose}${x.rerolls?` (${x.rerolls} rerolls)`:""}`);
+  }
   // Runs: one line per run with how far it got, then the risky route picks.
   const byRun={};for(const r of routes)(byRun[r.run]=byRun[r.run]||[]).push(r);
   for(const [run,rs] of Object.entries(byRun)){
@@ -44,7 +54,7 @@ function shortReport(d,since){
 exportFights.addEventListener("click",async()=>{try{
   const d=await getExport();const {lastExportT}=await chrome.storage.local.get("lastExportT");
   const text=shortReport(d,lastExportT);await navigator.clipboard.writeText(text);
-  const newest=(d.fights||[]).concat(d.routes||[]).reduce((m,x)=>x.t>m?x.t:m,lastExportT||"");
+  const newest=(d.fights||[]).concat(d.routes||[],d.decisions||[]).reduce((m,x)=>x.t>m?x.t:m,lastExportT||"");
   await chrome.storage.local.set({lastExportT:newest});
   status.textContent=`Copied ${text.split("\n").length} lines (new since last copy, ${Math.round(text.length/1000)}k chars).`;
 }catch(e){status.textContent="Export error: open pokelike.xyz. "+e}});

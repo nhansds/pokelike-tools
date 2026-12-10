@@ -36,6 +36,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       const [res] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, world: "MAIN", func: () => JSON.stringify({
         fights: JSON.parse(localStorage.getItem("pokelikeBotFights") || "[]"),
         routes: JSON.parse(localStorage.getItem("pokelikeBotRoutes") || "[]"),
+        decisions: JSON.parse(localStorage.getItem("pokelikeBotDecisions") || "[]"),
         brain: window.__pokelikeBrain ? window.__pokelikeBrain.summary() : JSON.parse(localStorage.getItem("pokelikeBotBrain") || "null")
       }) });
       return sendResponse({ ok: true, data: res?.result || "[]" });
