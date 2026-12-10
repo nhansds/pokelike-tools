@@ -313,6 +313,17 @@ test("Simulation counts held items: a foe's Wide Lens lowers our margin, our own
   check(r.foeLens < r.base && r.ourLens > 0, JSON.stringify(r));
 });
 
+test("Boss passives: six Electric foes get Electric level 3 and hit harder; Steel, Fairy, Normal, Flying work as described", async (page, check) => {
+  await tower(page);
+  const r = await page.evaluate(() => {
+    const foes = [1, 2, 3, 4, 5, 6].map(() => ({ types: ["Electric"] }));
+    const t = __t.foeTraitTiers(foes), m = __t.traitMods(t), none = __t.traitMods({});
+    const x = __t.traitMods({ Steel: 2, Fairy: 1, Normal: 2, Flying: 1, Ground: 1 });
+    return { t, off: m.off, none, x };
+  });
+  check(r.t.Electric === 3 && r.off > 1.5 && r.none.off === 1 && r.none.def === 1 && r.x.def > 1.4 && r.x.foeOff < 1 && r.x.hp === 1.5 && r.x.spd > 1 && r.x.foeSpd < 1, JSON.stringify(r));
+});
+
 test("Snowball: stacking boosts (Power Herb, Wise Glasses) rank with Power Bracer; Sun Stone grows with boost sources", async (page, check) => {
   await tower(page);
   const r = await page.evaluate(() => {

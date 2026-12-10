@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = "0.5.23";
+  const VERSION = "0.5.24";
   const OPTIONS = {
     tickMs: 500,
     stuckMs: 25000,
@@ -639,7 +639,8 @@
     const D = statAt(mv.isSpecial ? (def.bs.spdef || def.bs.special) : def.bs.def, def.level);
     const eff = (def.types || []).reduce((x, d) => x * typeMult(mv.type, d), 1);
     const stab = (att.types || []).includes(mv.type) ? 1.5 : 1;
-    return ((((2 * att.level) / 5 + 2) * Number(mv.power) * A / Math.max(D, 1)) / 50 + 2) * stab * eff * (att.it ? att.it.off : 1) / (def.it ? def.it.def : 1);
+    return ((((2 * att.level) / 5 + 2) * Number(mv.power) * A / Math.max(D, 1)) / 50 + 2) * stab * eff * (att.it ? att.it.off : 1) / (def.it ? def.it.def : 1)
+      * (att.tr ? att.tr.off * att.foe.foeOff : 1) / (def.tr ? def.tr.def : 1);
   }
   // Typical stats for a foe we only know by types and level (trainers, wild Pokemon).
   const DEFAULT_BS = { hp: 60, atk: 70, def: 65, speed: 65, special: 65, spdef: 65 };
@@ -899,6 +900,27 @@
     console.log(`[Pokelike Bot] handicap now: all fights +${(handicap["*"] || 0).toFixed(1)} lv${boss ? `, ${k} +${(handicap[k] || 0).toFixed(1)} lv` : ""}`);
   }
   window.__pokelikeHandicap = { get: () => ({ ...handicap }), reset: () => { handicap = {}; localStorage.removeItem(HANDICAP_KEY); } };
+  // Passives (traits) in the simulation, tower only: both sides have them (the game gives a boss team traits from
+  // its types, like ours: six Electric Rotoms = Electric level 3). Rough multipliers from the trait descriptions:
+  //   off   damage dealt          def   damage taken is divided by it      hp   max HP
+  //   spd   our speed             foeOff / foeSpd: applied to the other side (Fairy: their ATK down; Ground: Speed)
+  function traitMods(t) {
+    const L = k => Math.min(12, t && t[k] || 0);
+    const stage = n => (2 + Math.min(6, n)) / 2;
+    const elec = L("Electric") <= 4 ? 0.2 * L("Electric") : 1 + 0.2 * (L("Electric") - 4);
+    const crit = Math.min(1, 0.0625 + 0.25 * L("Dark"));
+    const off = (1 + elec) * stage(L("Fire")) * (1 + 0.5 * (crit - 0.0625)) * (1 + 0.15 * L("Dragon")) * (1 + 0.1 * L("Poison"))
+      * Math.min(1.5, 1 + 0.15 * L("Ghost")) * (1 + 0.1 * L("Psychic")) * (1 + 0.08 * L("Ice")) * (1 + 0.05 * L("Water"));
+    const def = 1 / Math.max(0.1, 1 - 0.15 * L("Steel")) * (1 + 0.1 * L("Grass")) * (1 + 0.15 * L("Water")) * (1 + 0.1 * L("Rock")) * (1 + 0.06 * L("Ice"));
+    return { off, def, hp: 1 + 0.25 * L("Normal"), spd: stage(L("Flying")), foeOff: 2 / (2 + Math.min(6, L("Fairy"))), foeSpd: 2 / (2 + Math.min(6, L("Ground"))) };
+  }
+  const NO_TRAITS = { off: 1, def: 1, hp: 1, spd: 1, foeOff: 1, foeSpd: 1 };
+  function foeTraitTiers(foes) {
+    try { if (typeof computeTraitTiers === "function") { const t = computeTraitTiers(foes, 0); if (t && typeof t === "object") return t; } } catch (_) {}
+    const c = teamTypeCounts(foes), t = {};
+    for (const k in c) t[k] = Math.floor(c[k] / 2);
+    return t;
+  }
   // hpNow (optional): HP per team index to start from, for chaining fights with no heal in between.
   function simOnce(foes, healed, order, hpNow) {
     if (!foes || !foes.length) return null;
@@ -912,19 +934,22 @@
       const mv = simMove(m);
       return { idx: i, name: m.name, level: m.level, types: m.types || [], bs, mv, it: simItem(m, mv, syn), hp: startHp(m, i), max };
     });
+    const tw = isTower();
+    const usT = tw ? traitMods(teamTraitTiers()) : NO_TRAITS, themT = tw ? traitMods(foeTraitTiers(foes)) : NO_TRAITS;
+    for (const o of ours) { o.tr = usT; o.foe = themT; o.hp *= usT.hp; o.max *= usT.hp; }
     const extra = handicapFor(foes);
     const theirs = foes.map(f => {
       const bs = { ...f.baseStats, spdef: f.baseStats.spdef || f.baseStats.special };
       const lv = f.level + extra;
       const max = hpAt(bs.hp, lv);
       const mv = foeMove(f);
-      return { name: f.name, level: lv, types: f.types || [], bs, mv, it: simItem(f, mv), hp: max, max };
+      return { name: f.name, level: lv, types: f.types || [], bs, mv, it: simItem(f, mv), tr: themT, foe: usT, hp: max * themT.hp, max: max * themT.hp };
     });
     if (!ours.length) return { p: 0, won: false, margin: -1, hpLeft: team.map(() => 0), ours: [], theirs: theirs.map(t => t.name) };
     let i = 0, j = 0, turns = 0;
     while (i < ours.length && j < theirs.length && turns++ < 500) {
       const a = ours[i], d = theirs[j];
-      const aFirst = statAt(a.bs.speed, a.level) >= statAt(d.bs.speed, d.level);
+      const aFirst = statAt(a.bs.speed, a.level) * usT.spd * themT.foeSpd >= statAt(d.bs.speed, d.level) * themT.spd * usT.foeSpd;
       const order2 = aFirst ? [[a, d], [d, a]] : [[d, a], [a, d]];
       for (const [x, y] of order2) {
         if (x.hp <= 0 || y.hp <= 0) continue;
@@ -938,7 +963,7 @@
     // Fights are noisy (crits, misses, statuses): a narrow simulated win is far from certain.
     const p = 1 / (1 + Math.exp(-8 * (margin + (j >= theirs.length ? 0.05 : -0.05))));
     const hpLeft = team.map((m, i) => (hpNow ? hpNow[i] : startHp(m, i)));
-    for (const o of ours) hpLeft[o.idx] = Math.max(0, o.hp);
+    for (const o of ours) hpLeft[o.idx] = Math.max(0, o.hp) / usT.hp; // back to real HP (Normal passive is per fight)
     return { p, won: j >= theirs.length, margin, hpLeft, ours: ours.map(o => `${o.name} ${Math.max(0, Math.round(100 * o.hp / o.max))}%`), theirs: theirs.map(t => `${t.name} ${Math.max(0, Math.round(100 * t.hp / t.max))}%`) };
   }
 
