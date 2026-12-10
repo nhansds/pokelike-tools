@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = "0.3.4";
+  const VERSION = "0.3.5";
   const OPTIONS = {
     tickMs: 500,
     stuckMs: 25000,
@@ -1394,19 +1394,47 @@
     if (st) return st;
     return team.slice().sort((a, b) => (b.level || 1) * (1 + 0.3 * carryScore({ id: b.speciesId, name: b.name, baseStats: b.baseStats })) - (a.level || 1) * (1 + 0.3 * carryScore({ id: a.speciesId, name: a.name, baseStats: a.baseStats })))[0];
   }
+  // The trait line the game prints under each tower catch card, e.g. "1/2 NORMAL +25% max HP 2/4 FLYING T1 ▲ NEW
+  // +1 Speed at start": per type, the team's count with this Pokemon, the count for the next tier, the tier, and
+  // whether this catch reaches a new tier. The game's own numbers (shiny/aurora Pokemon count extra).
+  // Returns [{ type, have, next, tier, isNew }] or null if the line isn't there.
+  function cardTraitInfo(el) {
+    if (!el) return null;
+    let text = "";
+    const collect = start => {
+      for (let n = start.nextElementSibling; n; n = n.nextElementSibling) {
+        if (n.matches(".poke-card") || n.querySelector(".poke-card")) break;
+        text += " " + norm(n.innerText);
+      }
+    };
+    collect(el);
+    if (!/\d+\s*\/\s*\d+/.test(text) && el.parentElement && !el.parentElement.matches("#catch-screen")) collect(el.parentElement);
+    const out = [];
+    const re = /(\d+)\s*\/\s*(\d+)\s+([A-Za-z]+)(?:\s+T(\d+))?(\s*▲\s*NEW)?/g;
+    let m;
+    while ((m = re.exec(text))) out.push({ type: cap(m[3]), have: +m[1], next: +m[2], tier: m[4] ? +m[4] : 0, isNew: !!m[5] });
+    return out.length ? out : null;
+  }
   // Catch bonus in the tower: a type that reaches a new trait tier, a type the carry has (its traits grow
-  // stronger), and types our relics need.
-  function towerTraitBonus(types) {
+  // stronger), and types our relics need. Uses the card's trait line when there is one, else counts types.
+  function towerTraitBonus(types, info) {
     if (!isTower()) return 0;
-    const c = teamTypeCounts(state.team);
     const carryTypes = towerCarry()?.types || [];
     let v = 0;
-    for (const t of types || []) {
-      const n = c[t] || 0;
-      if ((n + 1) % 2 === 0) v += 0.35; // completes a tier
-      else if (n > 0) v += 0.1;         // halfway to the next one
-      if (carryTypes.includes(t)) v += 0.25;
+    if (info && info.length) {
+      for (const x of info) {
+        if (x.isNew) v += 0.35;          // reaches a new tier
+        else if (x.have > 1) v += 0.1;   // adds to a trait we already have points in
+      }
+    } else {
+      const c = teamTypeCounts(state.team);
+      for (const t of types || []) {
+        const n = c[t] || 0;
+        if ((n + 1) % 2 === 0) v += 0.35;
+        else if (n > 0) v += 0.1;
+      }
     }
+    for (const t of types || []) if (carryTypes.includes(t)) v += 0.25;
     try {
       const need = typeof PASSIVE_REQUIRED_TYPE !== "undefined" ? PASSIVE_REQUIRED_TYPE : {};
       for (const r of state.passives || []) if (need[r.id] && (types || []).includes(need[r.id])) v += 0.15;
@@ -1664,7 +1692,7 @@
       if (!typeRow && types.length > 2) types = types.slice(0, 2);
       const dex = dexEntry(name);
       if (!types.length && dex) types = dex.types || [];
-      return { el, name, level, types, bst: dex ? finalBst(dex.id) : 450, carry: carryScore(dex) };
+      return { el, name, level, types, bst: dex ? finalBst(dex.id) : 450, carry: carryScore(dex), traitInfo: isTower() ? cardTraitInfo(el) : null };
     }).filter(c => c.name && c.types.length);
   }
 
@@ -2183,7 +2211,7 @@
         let best = null;
         for (const c of cards) for (let i = 0; i < team6.length; i++) {
           const rest = rows.filter((_, k) => k !== i);
-          const v = b.scoreCatch(c, rest, gyms, next, typeMult).score + towerTraitBonus(c.types) - REPLACE_PER_LEVEL * Math.max(0, (team6[i].level || 5) - c.level);
+          const v = b.scoreCatch(c, rest, gyms, next, typeMult).score + towerTraitBonus(c.types, c.traitInfo) - REPLACE_PER_LEVEL * Math.max(0, (team6[i].level || 5) - c.level);
           const gain = v - keepValue(i);
           if (!best || gain > best.gain) best = { c, i, v, gain };
         }
@@ -2201,9 +2229,9 @@
       const team = (state.team || []).filter(Boolean).map(m => ({ name: m.name, types: m.types || [], level: m.level, bst: finalBst(m.speciesId) }));
       const gyms = gymList().concat(eliteList()); // the Elite Four and the Champion count as later "gyms"
       const next = Math.min(gymStart(), Math.max(gyms.length - 1, 0));
-      const ranked = cards.map(c => { const r = b.scoreCatch(c, team, gyms, next, typeMult); const tb = towerTraitBonus(c.types); return { c, r: { ...r, score: r.score + tb, traits: tb } }; }).sort((x, y) => y.r.score - x.r.score);
+      const ranked = cards.map(c => { const r = b.scoreCatch(c, team, gyms, next, typeMult); const tb = towerTraitBonus(c.types, c.traitInfo); return { c, r: { ...r, score: r.score + tb, traits: tb } }; }).sort((x, y) => y.r.score - x.r.score);
       console.log(`[Pokelike Bot] catch (next gym: ${gyms[next]?.type || "?"}) -> ` + ranked.map(({ c, r }) =>
-        `${c.name} [${c.types.join("/")}] ${r.score.toFixed(2)} (carry ${(r.carry || 0).toFixed(2)}, potential ${r.potential.toFixed(2)}, coverage ${r.coverage.toFixed(2)}, defense ${r.defense.toFixed(2)}, learned ${r.learned.toFixed(2)}${r.traits ? `, traits ${r.traits.toFixed(2)}` : ""})`).join(" | ") + ` => ${ranked[0].c.name}`);
+        `${c.name} [${c.types.join("/")}] ${r.score.toFixed(2)} (carry ${(r.carry || 0).toFixed(2)}, potential ${r.potential.toFixed(2)}, coverage ${r.coverage.toFixed(2)}, defense ${r.defense.toFixed(2)}, learned ${r.learned.toFixed(2)}${r.traits ? `, traits ${r.traits.toFixed(2)}` : ""}${c.traitInfo ? ` [${c.traitInfo.map(x => `${x.type} ${x.have}/${x.next}${x.isNew ? " NEW T" + x.tier : ""}`).join(", ")}]` : ""})`).join(" | ") + ` => ${ranked[0].c.name}`);
       const best = ranked[0];
       caughtAt = Date.now(); lastActionAt = Date.now();
       clickEl(best.c.el);

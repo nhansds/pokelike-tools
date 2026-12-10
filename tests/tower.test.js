@@ -135,4 +135,24 @@ test("Starting relics: Aerodactyl (ATK 105, DEF 65) takes Flying Memory, not Rel
   check(r.aMemory > r.aCharti && r.aCharti > r.aStatue && r.aStatue < 0.5 && r.oStatue > 3 && r.oStatue > r.oMemory, JSON.stringify(r));
 });
 
+test("Catch cards: reads the game's trait line under each card (wrapped or flat layout)", async (page, check) => {
+  await tower(page);
+  const r = await page.evaluate(() => {
+    const scr = document.createElement("div"); scr.id = "catch-screen"; document.body.appendChild(scr);
+    // wrapped: <div><card/><div>traits</div><button>Reroll</button></div>
+    const wrap = document.createElement("div");
+    wrap.innerHTML = '<div class="poke-card">Pidgey</div><div class="traits"><div>1/2 NORMAL +25% max HP</div><div>2/4 FLYING T1 ▲ NEW +1 Speed at start</div></div><button>Reroll</button>';
+    scr.appendChild(wrap);
+    // flat: cards and trait lines side by side
+    const flat = document.createElement("div");
+    flat.innerHTML = '<div class="poke-card" id="a">Magnemite</div><div>1/2 ELECTRIC 20% attack again 1/2 STEEL -15% damage taken</div><button>Reroll</button><div class="poke-card" id="b">Nidoran</div><div>1/2 POISON +1 poison on hit</div>';
+    scr.appendChild(flat);
+    const a = __t.cardTraitInfo(wrap.querySelector(".poke-card")), b = __t.cardTraitInfo(flat.querySelector("#a")), c = __t.cardTraitInfo(flat.querySelector("#b"));
+    const carry = mon(142, 6, 1, 0); carry._isStarter = true; state.team = [carry];
+    return { a, b, c, pidgey: __t.towerTraitBonus(["Normal", "Flying"], a), magnemite: __t.towerTraitBonus(["Electric", "Steel"], b) };
+  });
+  const ok = r.a.length === 2 && r.a[1].type === "Flying" && r.a[1].isNew && r.a[1].tier === 1 && r.b.length === 2 && r.b[0].type === "Electric" && !r.b[0].isNew && r.c.length === 1 && r.pidgey > r.magnemite;
+  check(ok, JSON.stringify(r));
+});
+
 run();
