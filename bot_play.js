@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = "0.5.13";
+  const VERSION = "0.5.14";
   const OPTIONS = {
     tickMs: 500,
     stuckMs: 25000,
@@ -3126,6 +3126,30 @@
       resetTowerLearn() { localStorage.removeItem(TOWER_LEARN_KEY); },
       // The current tower run at a glance (for the copied log): where, carry, team, traits, relics with scores.
       version: VERSION,
+      // Rank the starters in your PC as tower carries (open the tower's starter screen first). For each: its final
+      // form, final stats, and the bot's carry score (attack + speed of the final form, like catches use).
+      starters() {
+        const cards = [...document.querySelectorAll("#starter-choices .dex-card")];
+        if (!cards.length) { console.log("[Pokelike Bot] open the tower starter screen (the PC list) first"); return null; }
+        const names = [...new Set(cards.map(el => norm(el.querySelector(".dex-name")?.innerText || "")).filter(Boolean))];
+        const rows = names.map(n => {
+          const d = dexEntry(n);
+          if (!d) return { name: n, note: "not in the Pokedex data" };
+          let fid = d.id;
+          try { if (typeof resolveEvoForLevel === "function") { const f = resolveEvoForLevel(d.id, 100); if (typeof f === "number") fid = f; } } catch (_) {}
+          const fin = statsOf(fid) || d.baseStats || {};
+          const fe = window.__POKEDEX__?.[fid] || d;
+          const atk = Number(fin.atk) || 0, sp = Number(fin.special) || 0, spe = Number(fin.speed) || 0;
+          const bulk = (Number(fin.hp) || 0) + (Number(fin.def) || 0) + (Number(fin.spdef ?? fin.special) || 0);
+          return { name: n, final: fe.name || n, types: (fe.types || d.types || []).join("/"), atk, spatk: sp, speed: spe,
+            bulk, bst: finalBst(d.id) || 0, carry: +carryScore({ id: d.id, name: n, baseStats: d.baseStats }).toFixed(2) };
+        }).sort((a, b) => (b.carry ?? -9) - (a.carry ?? -9) || (b.bst || 0) - (a.bst || 0));
+        console.table(rows);
+        const text = rows.map((r, i) => r.note ? `${r.name}: ${r.note}` : `${i + 1}. ${r.name}${r.final !== r.name ? " -> " + r.final : ""} [${r.types}] carry ${r.carry} | atk ${r.atk} spatk ${r.spatk} spe ${r.speed} bulk ${r.bulk} bst ${r.bst}`).join("\n");
+        try { navigator.clipboard.writeText(text); } catch (_) {}
+        console.log(text);
+        return rows;
+      },
       towerSnapshot() {
         if (typeof state !== "object" || !state || !isTower()) return null;
         const t = towerTag();

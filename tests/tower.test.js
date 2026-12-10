@@ -362,6 +362,17 @@ test("Tower trainer fights: if the carry would faint leading and another order w
   check(r.boss === 0 && r.trainer !== 0 && r.aliveSafe >= 0.5 && (r.won === true || r.won >= 0.9), JSON.stringify(r));
 });
 
+test("starters(): ranks the PC starters as carries by their final forms", async (page, check) => {
+  await tower(page);
+  const r = await page.evaluate(() => {
+    const box = document.createElement("div"); box.id = "starter-choices";
+    box.innerHTML = ["Squirtle", "Aerodactyl", "Pidgey"].map(n => `<div class="dex-card"><div class="dex-name">${n}</div></div>`).join("");
+    document.body.appendChild(box);
+    return window.__pokelikeBot.starters().map(x => x.name);
+  });
+  check(r[0] === "Aerodactyl" && r.length === 3, JSON.stringify(r));
+});
+
 test("The tower carry is never offered for a catch swap or a trade", async (page, check) => {
   await tower(page);
   const r = await page.evaluate(() => {
