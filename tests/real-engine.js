@@ -1,0 +1,74 @@
+// The game's real battle engine for tests, from a dump made in the game with __pokelikeBot.dumpBattleCode().
+// The dump is the game's own code: it is never committed (tests/.engine/ is git-ignored). Put the file in
+// tests/.engine/ or point POKELIKE_ENGINE at it; without it the engine tests are skipped.
+//
+// The dump is a list of "// ===== name" chunks (functions and constants). Each chunk is evaluated on its own in
+// the page's global scope, so one chunk that doesn't parse doesn't stop the rest. What the dump doesn't hold:
+// the game's seeded random generator (replaced by a seeded one of the same shape: rng, seedRng, getRngSeed),
+// and a few helpers for text, rare effects and run modes. Those are stubbed the first time the engine asks
+// for them (window.__engineStubs lists them); runBattle is retried from fresh copies when that happens.
+const fs = require("fs");
+const path = require("path");
+
+function enginePath() {
+  const env = process.env.POKELIKE_ENGINE;
+  if (env && fs.existsSync(env)) return env;
+  const dir = path.join(__dirname, ".engine");
+  if (!fs.existsSync(dir)) return null;
+  const f = fs.readdirSync(dir).filter(n => n.endsWith(".js")).sort().pop();
+  return f ? path.join(dir, f) : null;
+}
+
+// Script text for the page: the chunks as strings, evaluated one by one.
+function engineScript(file) {
+  const src = fs.readFileSync(file, "utf8");
+  const chunks = src.split(/\n\/\/ ===== /).slice(1).map(ch => {
+    const name = ch.slice(0, ch.indexOf("\n"));
+    let body = ch.slice(ch.indexOf("\n") + 1);
+    body = body.replace(/^const ([A-Za-z_$][\w$]*) =/gm, "var $1 =");
+    // The dump turned ["x"] into .x, which also hit array literals (["Normal"] -> .Normal): put those back.
+    body = body.replace(/([|(,=:?&!\[{]|\breturn)\s*\.([A-Za-z_$][\w$]*)/g, (m, a, b) => `${a}["${b}"]`);
+    return [name, body];
+  });
+  return `(() => {
+  const chunks = ${JSON.stringify(chunks)};
+  window.cCp = window.cCp || (() => {});
+  window.__engineBad = [];
+  // The dump also lists built-ins it saw used (JSON, Math...): never replace those.
+  const builtin = new Set(["JSON", "Math", "Reflect", "Intl", "Atomics", "Number", "String", "Object", "Array", "Date", "Promise", "Map", "Set", "Symbol", "Error", "RegExp", "Boolean"]);
+  for (const [name, body] of chunks) { if (builtin.has(name.replace(/^const /, ""))) continue; try { (0, eval)(body); } catch (e) { window.__engineBad.push(name + ": " + e.message); } }
+  // Seeded generator in place of the game's (same calls: rng(), seedRng(n), getRngSeed()).
+  let s = 1;
+  window.seedRng = x => { s = x >>> 0; };
+  window.getRngSeed = () => s;
+  window.rng = () => { s = (s + 0x6D2B79F5) >>> 0; let t = s; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  // Max HP helpers of the run (no mutations, augments or weight changes in tests).
+  if (typeof wgMaxHp !== "function") window.wgMaxHp = (m, hp) => hp;
+  if (typeof mutPct !== "function") window.mutPct = () => 0;
+  if (typeof augMult !== "function") window.augMult = () => 1;
+  window.__engineStubs = [];
+  const real = window.runBattle;
+  if (typeof real === "function") {
+    window.runBattle = function (...args) {
+      const fresh = (() => { try { return structuredClone(args); } catch (_) { return null; } })();
+      for (let k = 0; k < 60; k++) {
+        try { return real.apply(this, k === 0 || !fresh ? args : structuredClone(fresh)); }
+        catch (err) {
+          const call = /^(\\S+) is not a function/.exec(err.message), undef = /^(\\S+) is not defined/.exec(err.message);
+          const n = (call || undef) && (call || undef)[1].replace(/^.*\\./, "");
+          if (!n || typeof window[n] === "function") throw err;
+          // A missing name starts out empty (the game keeps plans like _enemyCritPlan null between fights);
+          // only one that is called becomes a function. Text helpers give their input back, the rest are
+          // "off" (rare effects, other run modes).
+          if (undef && !(n in window)) { window[n] = undefined; window.__engineStubs.push(n + "=empty"); continue; }
+          window.__engineStubs.push(n + "()");
+          window[n] = /^_?en[A-Z]|^_?enT$|^t[A-Z]/.test(n) ? (x => x) : () => undefined;
+        }
+      }
+      throw new Error("runBattle: too many missing helpers");
+    };
+  }
+})();`;
+}
+
+module.exports = { enginePath, engineScript };

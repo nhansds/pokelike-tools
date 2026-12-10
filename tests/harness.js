@@ -79,7 +79,7 @@ function fakeGame() {
   };
 }
 
-async function openGame() {
+async function openGame(opts = {}) {
   const browser = await chromium.launch();
   const page = await browser.newPage();
   const errors = [];
@@ -88,6 +88,8 @@ async function openGame() {
   await page.route("http://bot.test/**", r => r.fulfill({ contentType: "text/html", body: "<div id='map-screen' class='screen active'></div>" }));
   await page.goto("http://bot.test/");
   await page.evaluate(fakeGame);
+  // The game's real battle engine over the fakes (tests/real-engine.js), for tests that ask for it.
+  if (opts.realEngine) await page.addScriptTag({ content: require("./real-engine").engineScript(opts.realEngine) });
   await page.addScriptTag({ path: path.join(REPO, "bot_brain.js") });
   const src = fs.readFileSync(path.join(REPO, "bot_play.js"), "utf8")
     .replace(/window\.__pokelikeBot\.start\(\);\s*\}\)\(\);\s*$/, `window.__t = { ${EXPOSE.join(", ")} }; })();`);
@@ -99,8 +101,8 @@ async function openGame() {
 // Tiny test runner: test(name, async page => ...) with check(cond, msg).
 const tests = [];
 function test(name, fn) { tests.push({ name, fn }); }
-async function run() {
-  const { browser, page, errors } = await openGame();
+async function run(opts = {}) {
+  const { browser, page, errors } = await openGame(opts);
   let fail = 0;
   for (const t of tests) {
     // Fresh state per test: clear what the bot remembers between calls.
@@ -116,4 +118,4 @@ async function run() {
   process.exitCode = fail ? 1 : 0;
 }
 
-module.exports = { test, run };
+module.exports = { test, run, openGame };
