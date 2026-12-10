@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = "0.4.9";
+  const VERSION = "0.5.0";
   const OPTIONS = {
     tickMs: 500,
     stuckMs: 25000,
@@ -1593,6 +1593,44 @@
     st_power_weight: { v: 2 }, st_steel_memory: { v: 2.2 },
     // snowball: boosts that keep stacking during a fight (or, for HP Up, for the whole run) rank highest
     onhit_ramp: { v: 4 }, eot_atk: { v: 4 }, rand_boost: { v: 3.4 }, ko_boost: { v: 3 }, ko_maxhp: { v: 2.6 },
+    // ---- Scored from the full relic list (type relics, starter relics, Z-crystals, legendary/shiny) ----
+    // t = only for Pokemon of that type (full value when the carry has it); trait = works through that trait.
+    bug_critlvl: { v: 1.2, t: "Bug" }, bug_legacy: { v: 2.6, t: "Bug" }, bug_relevel: { v: 2.4, trait: "Bug" }, bug_strip: { v: 2, t: "Bug" },
+    covert_cloak: { v: 1.4, t: "Fairy" }, dark_dodge: { v: 2.6 }, dark_lvlcrit: { v: 1.2, t: "Dark" },
+    dragon_first_faint_trigger: { v: 1.4, t: "Dragon" }, eject_pack: { v: 1.2 },
+    elec_memory: { v: 1.6 }, elec_paralyze_hit: { v: 3.2, trait: "Electric" }, elec_volt_switch: { v: 1.5, t: "Electric" },
+    eot_double: { v: 1.8 }, fairy_attract: { v: 2.2, trait: "Fairy" }, fairy_hit_two: { v: 2.2, t: "Fairy" },
+    fairy_opening_volley: { v: 2, t: "Fairy" }, fairy_speed_steal: { v: 2, t: "Fairy" },
+    fight_focus: { v: 1.4, t: "Fighting" }, fight_steal: { v: 1.4, t: "Fighting" }, fire_fireworks: { v: 1.4, trait: "Fire" },
+    ghost_curse: { v: 1.2, trait: "Ghost" }, ghost_dodge: { v: 1.4, trait: "Ghost" }, ghost_heal: { v: 2.4, t: "Ghost" }, ghost_revenge: { v: 1.2, t: "Ghost" },
+    ground_counter: { v: 1.4 }, ground_eot_slow: { v: 2 }, ground_ko_boost: { v: 1.6, t: "Ground" }, ground_memory: { v: 2 }, ground_slow_def: { v: 1.6 },
+    ice_freeze_boost: { v: 1.8, trait: "Ice" }, ice_freeze_chance: { v: 1.8, trait: "Ice" }, ice_memory: { v: 1.2, trait: "Ice" },
+    ice_onhit_double: { v: 2.8 }, // every on-hit effect twice: strong with on-hit relics and traits
+    ice_quick_shatter: { v: 2, trait: "Ice" }, ice_shatter_amp: { v: 1.4, trait: "Ice" }, ice_wave: { v: 1.6, trait: "Ice" },
+    legend_def: { v: 1, f: () => 0.3 + 1 * teamLegends() }, legend_dmg: { v: 2, f: () => 0.4 + 2 * teamLegends() },
+    legend_traits: { v: 1, f: () => 0.3 + 1 * teamLegends() },
+    normal_ko_sof: { v: 2.4, t: "Normal" }, odd_incense: { v: 1.6, trait: "Psychic" }, odd_keystone: { v: 1, t: "Ghost" },
+    poison_armor: { v: 1.4, trait: "Poison" }, poison_double: { v: 1.6, trait: "Poison" }, poison_drain: { v: 1.6, trait: "Poison" },
+    poison_memory: { v: 1.4, trait: "Poison" }, poison_onhit: { v: 3 }, // 2 poison stacks (5% max HP a turn each) on every hit
+    poison_pass: { v: 1 }, psychic_seed: { v: 1.2, trait: "Psychic" },
+    shiny_def: { v: 1, f: () => 0.3 + 1 * teamShinies() }, shiny_dmg: { v: 1, f: () => 0.3 + 1 * teamShinies() }, shiny_first: { v: 2 },
+    sof_onhit: { v: 1.6 }, splash_crit: { v: 0.8, trait: "Psychic" }, splash_more: { v: 1.6, trait: "Psychic" },
+    st_ability_capsule: { v: 1.5, t: "Normal" }, st_antidote: { v: 2 }, st_balm_mushroom: { v: 1, t: "Bug" }, st_big_pearl: { v: 1.4, trait: "Water" },
+    st_bug_tera: { v: 1.2 }, st_cheri_berry: { v: 2.6, t: "Electric" }, st_chill_drive: { v: 1.4, trait: "Ice" }, st_damp_mulch: { v: 1.6, t: "Ground" },
+    st_dragon_gem: { v: 2.2, trait: "Dragon" }, st_eevium_z: { v: 1.5 }, st_elec_tera: { v: 3, trait: "Electric" }, st_fairy_memory: { v: 2, trait: "Fairy" },
+    st_fighting_gem: { v: 1.6, t: "Fighting" }, st_fire_gem: { v: 2.6, t: "Fire" }, st_fresh_water: { v: 1.6 }, st_ghost_gem: { v: 1.6, trait: "Ghost" },
+    st_ghost_tera: { v: 1.8, trait: "Ghost" }, st_gooey_mulch: { v: 2.4 }, st_grass_gem: { v: 1.6, trait: "Grass" }, st_grass_memory: { v: 2.6, t: "Grass" },
+    st_ground_tera: { v: 1.6, trait: "Ground" }, st_heavy_boots: { v: 2, t: "Ground", fast: true }, st_ice_tera: { v: 1.8, t: "Ice" },
+    st_love_sweet: { v: 1.6, trait: "Fairy" }, st_luck_incense: { v: 2, t: "Poison" }, st_malicious_armor: { v: 2, t: "Ghost" },
+    st_mental_herb: { v: 1.6, trait: "Psychic" }, st_normal_tera: { v: 2.2, trait: "Normal" }, st_occa_berry: { v: 1.8, t: "Ice" },
+    st_poke_doll: { v: 1.8, t: "Normal" }, st_power_belt: { v: 2, t: "Fighting" }, st_psychic_memory: { v: 1.2, trait: "Psychic" },
+    st_psychic_tera: { v: 1.4, trait: "Psychic" }, st_relic_copper: { v: 1, t: "Steel" }, st_rusted_shield: { v: 2, t: "Steel" },
+    st_strawberry_sweet: { v: 2, t: "Fairy" }, st_water_gem: { v: 1.8, trait: "Water" }, st_x_speed: { v: 2.6, trait: "Electric" },
+    steel_def_onhit: { v: 1.8, t: "Steel" }, steel_reflect: { v: 1.8, trait: "Steel" }, steel_team_armor: { v: 1, f: () => 0.3 + 0.9 * teamOfType("Steel") },
+    water_def_debuff: { v: 1.8, trait: "Water" }, water_drop_shot: { v: 1.6 },
+    z_electric: { v: 2.6, t: "Electric" }, z_fairy: { v: 1.2, t: "Fairy" }, z_fighting: { v: 1.6, trait: "Fighting" }, z_ghost: { v: 1.8, t: "Ghost" },
+    z_grass: { v: 1.6, t: "Grass" }, z_ice: { v: 1.6, t: "Ice" }, z_poison: { v: 1.2 }, z_psychic: { v: 1.6, trait: "Psychic" }, z_rock: { v: 1.6, t: "Rock" },
+    z_steel: { v: 1.8, t: "Steel" }, z_water: { v: 1.4, trait: "Water" },
     // HP Up: +2 max HP for the rest of the run per KO, to whoever lands it - mostly the carry. Grows with every
     // fight left: worth a lot early in a stage (dozens of KOs to come), little near its end.
     nko_maxhp: { v: 3, f: () => { const left = Math.max(0, 1 - (Number(state.endlessMapsCleared) || 0) % 9 / 9); return 1.2 + 2.4 * left; } },
@@ -1635,6 +1673,9 @@
     ec_boost_levels: { v: 6 }, ec_catch_level: { v: 2.2 } // tower run buffs: Power Surge (+10 levels now), Veteran Scout
   };
   // Owned relics/traits that keep adding stat boosts in a fight; Sun Stone, Power Lens and Berry Juice scale with them.
+  function teamLegends() { try { return (state.team || []).filter(m => m && typeof LEGENDARY_ID_SET !== "undefined" && LEGENDARY_ID_SET.has(typeof getEvoLineRoot === "function" ? getEvoLineRoot(m.speciesId) : m.speciesId)).length; } catch (_) { return 0; } }
+  function teamShinies() { return (state.team || []).filter(m => m && (m.isShiny || m.isAurora)).length; }
+  function teamOfType(t) { return (state.team || []).filter(m => m && (m.types || []).includes(t)).length; }
   function snowballCount() {
     const ids = new Set((state.passives || []).map(p => p.id));
     let n = ["onhit_ramp", "eot_atk", "rand_boost", "ko_boost", "crit_boost", "rand_start", "booster_energy", "speed_start", "lead_speed"].filter(id => ids.has(id)).length;
