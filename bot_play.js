@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = "0.5.41";
+  const VERSION = "0.5.42";
   const OPTIONS = {
     tickMs: 500,
     stuckMs: 25000,
@@ -960,6 +960,46 @@
     bossCurveCache = { ck, pts };
     return pts;
   }
+  // Passives in the same currency as levels: on the game's engine, the next boss fight at the level where it is
+  // closest to a coin flip (from the curve), with one more level of each passive. Gain in logit of the win chance,
+  // so route planning can set a catch (a passive) against a trainer (levels) directly.
+  let passiveGainCache = null;
+  function enginePassiveGains() {
+    const curve = engineBossCurve();
+    if (!curve) return null;
+    const g = nextGym(), foes = g.team;
+    const ck = JSON.stringify([bossCurveCache && bossCurveCache.ck, curve]);
+    if (passiveGainCache && passiveGainCache.ck === ck) return passiveGainCache.gains;
+    const at = curve.reduce((a, x) => (Math.abs(x[1] - 0.5) < Math.abs(a[1] - 0.5) ? x : a), curve[0])[0];
+    const order = bestOrder(foes, true)?.order;
+    if (!order) return null;
+    const lg = p => { const q = Math.min(Math.max(p, 1e-3), 1 - 1e-3); return Math.log(q / (1 - q)); };
+    const tr = g.trainer || foes.trainer;
+    const base = gameSim(foes, true, order, tr, { levelAdd: at });
+    if (!base) return null;
+    const gains = {};
+    for (const t of Object.keys(TRAIT_W)) {
+      if (t === "Bug") continue; // Bug gives levels after fights: not in one fight
+      const x = gameSim(foes, true, order, tr, { levelAdd: at, tierAdd: { [t]: 1 } });
+      if (x) gains[t] = Math.max(0, lg(x.p) - lg(base.p));
+    }
+    passiveGainCache = { ck, gains, at };
+    return gains;
+  }
+  // A catch node in boss-logit units: the expected passive gain of the best type it can bring (a catch that
+  // completes a pair turns a level on; one that starts a pair counts a third), offers as in towerCatchNodeValue.
+  function engineCatchNodeZ(catchesBefore) {
+    const gains = enginePassiveGains();
+    if (!gains) return null;
+    const c = teamTypeCounts(state.team);
+    const vals = Object.entries(gains).map(([t, z]) => (((c[t] || 0) + 1) % 2 === 0 ? z : z / 3)).sort((a, b) => b - a);
+    const p = 1 - Math.pow(1 - 1 / 12, 9);
+    let ev = 0, miss = 1;
+    for (const v of vals) { ev += miss * p * v; miss *= 1 - p; }
+    const full = (state.team || []).length >= 6 ? 0.35 : 1;
+    const done = Object.values(state.map?.nodes || {}).filter(n => n && n.visited && n.type === "catch").length;
+    return ev * full * Math.pow(0.5, (catchesBefore || 0) + done);
+  }
   // Win chance at `lv` more levels, read off the curve (straight lines between the points, in logit).
   function curveAt(pts, lv) {
     if (!pts || !pts.length) return null;
@@ -1280,7 +1320,7 @@
       if (!n) return null;
       if (n.type === "boss") {
         paths++;
-        const pBoss = sig(bossLvZ(acc.h, acc.lv) + P.perTier * acc.tiers + P.perMember * acc.members);
+        const pBoss = sig(bossLvZ(acc.h, acc.lv) + (acc.passZ || 0) + P.perTier * acc.tiers + P.perMember * acc.members);
         // Arriving hurt makes the gym less sure than the averaged model says (bosses hit hard): cap it.
         const pB = Math.min(pBoss, 1 - 0.2 * (1 - acc.h));
         const later = Math.min(3.5, P.perLevel * acc.lv + P.perTier * acc.tiers + P.perMember * acc.members);
@@ -1330,7 +1370,15 @@
       { const size = (ctx.teamSize || 1) + acc.members, want = Math.min(5, 2 + (state.badges || 0));
         if (n.type === "catch" && ctx.teamRoom > 0 && size < want) a.bias += Math.min(0.3, 0.1 * (want - size)) * P.death; }
       // Tower: a catch can switch on a trait (or a relic waiting on one), sometimes worth more than a fight's levels.
-      if (n.type === "catch" && isTower()) { a.bias += TOWER_CATCH_W * towerCatchNodeValue(a.catches || 0) * P.death; a.catches = (a.catches || 0) + 1; }
+      // With the engine's curve, its passive gain goes straight into the boss chance (same units as the levels a
+      // trainer brings); without it, the hand value.
+      if (n.type === "catch" && isTower()) {
+        let z = null;
+        try { z = curve ? engineCatchNodeZ(a.catches || 0) : null; } catch (_) { z = null; }
+        if (z != null) a.passZ = (a.passZ || 0) + z;
+        else a.bias += TOWER_CATCH_W * towerCatchNodeValue(a.catches || 0) * P.death;
+        a.catches = (a.catches || 0) + 1;
+      }
       a.bias += n.type === "trade" ? -0.2 : 0; // Wonder Trade: free to look, taken only for a clear upgrade
       // A beaten legendary joins the team: a new member far stronger than a normal catch (worth about
       // two move tiers on top). Only counted on paths where we win the fight (surv already holds the risk).
@@ -4151,6 +4199,19 @@
           const best = mates.map(m => ({ m, c: counterOf(m, x.foe) })).sort((a, z) => z.c - a.c)[0];
           return { boss: x.boss, foe: `${x.foe.name} (${(x.foe.types || []).join("/")}) L${x.foe.level}`, carryHit: rawEff(moveTypeOf(carry, x.foe), x.foe.types), wall: +x.w.toFixed(2), cover: best && best.c > 0 ? `${best.m.name} ${best.c.toFixed(2)}` : "none" };
         });
+        console.table(rows);
+        return rows;
+      },
+      // Passives vs levels on the game's engine: what one more level of each passive is worth against the next
+      // boss, in levels (at the level where the fight is closest to a coin flip).
+      passiveVsLevels() {
+        const curve = engineBossCurve(), gains = enginePassiveGains();
+        if (!curve || !gains) { console.log("[Pokelike Bot] needs the tower and the game's engine"); return null; }
+        const lg = p => { const q = Math.min(Math.max(p, 1e-3), 1 - 1e-3); return Math.log(q / (1 - q)); };
+        const at = passiveGainCache.at;
+        const perLv = (lg(curveAt(curve, at + 2)) - lg(curveAt(curve, Math.max(0, at - 2)))) / (at + 2 - Math.max(0, at - 2));
+        const rows = Object.entries(gains).sort((a, b) => b[1] - a[1]).map(([t, z]) => ({ passive: t, logit: +z.toFixed(2), levels: perLv > 0.01 ? +(z / perLv).toFixed(1) : null }));
+        console.log(`[Pokelike Bot] next boss at +${at} levels (closest to 50%); one level = ${perLv.toFixed(2)} logit; a catch node now = ${(engineCatchNodeZ(0) || 0).toFixed(2)} logit`);
         console.table(rows);
         return rows;
       },

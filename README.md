@@ -68,7 +68,8 @@ and starts the next run by itself after a win or a loss.
   extra value, and keeps the teammate that covers them. See it with `coverage()`.
 - **Levels (tower):** route planning plays the next boss on the game's engine with the team 0-24 levels higher, so
   a path's trainer and battle levels count by what they really do against that boss. When the boss is lost at
-  today's levels, catch nodes count much less. Relics and passives are measured against a fight that is a
+  today's levels, catch nodes count much less. With the engine, a catch node counts as what its passive does to
+  that boss: one more passive level is played on the engine, so passives and levels are compared in one currency. Relics and passives are measured against a fight that is a
   contest: an easy boss is played some levels higher for the measurement.
 - **Tuned on real fights:** the hand-set relic values and passive weights were fitted to the game's real battle
   engine: boss fights from every region's gym leaders and Elite Four (with their held items and passive bonuses),
@@ -141,6 +142,7 @@ On pokelike.xyz, `__pokelikeBot.<command>()`:
 | `relicGaps()` | Tower relics the bot has no score for yet. |
 | `buildPlan()` | The passive build for the carry, chosen on the game's engine, with the runners-up. |
 | `coverage()` | Boss foes ahead that the carry's move barely hurts (0x means Struggle), and the teammate covering each. |
+| `passiveVsLevels()` | One more level of each passive vs the next boss, priced in levels; and what a catch node counts now. |
 | `bossCurve()` | Next boss win chance on the game's engine at +0..24 levels (used by route planning). |
 | `passiveWeights()` | Passive weights: hand-set, measured on the game's engine, learned, and used. |
 | `starters()` | Ranks your tower starters as carries (open the tower starter screen first). |

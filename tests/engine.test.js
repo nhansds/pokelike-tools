@@ -233,4 +233,17 @@ test("Tower boss forms and abilities: Aaron's wormadam-sandy (slug) and 10005 (s
   check(r[1][1] === "Bug/Ground" && r[1][2] === 105 && r[2][1] === "Bug/Steel" && r[2][2] === 95 && r[0][1] === "Bug/Grass" && r[5][3] === "beast_boost", JSON.stringify(r));
 });
 
+test("Passives vs levels: vs Aaron the engine prices one more passive level in levels, and a catch node below a sure passive level", async (page, check) => {
+  await setup(page, { mapIdx: 1 });
+  const r = await page.evaluate(member => {
+    const mk = eval(member);
+    const t = mk(642, 16, 2); t._isStarter = true; state.team = [t, mk(398, 14, 2), mk(403, 14, 2)];
+    const gains = __t.enginePassiveGains(), node = __t.engineCatchNodeZ(0);
+    const curve = __t.engineBossCurve();
+    return { gains, node, curve };
+  }, member);
+  const g = r.gains || {}, vals = Object.values(g);
+  check(vals.length >= 15 && vals.every(v => v >= 0) && Math.max(...vals) > 0.1 && r.node > 0 && r.node < Math.max(...vals), JSON.stringify(r));
+});
+
 run({ realEngine: file });
