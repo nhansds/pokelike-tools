@@ -188,4 +188,37 @@ test("Build plan: chosen on real fights vs the region's bosses, catches of a pla
   check(r.label && r.value > 0.15 && slots >= 1 && slots <= 5 && r.yes > 0 && r.no === 0 && r.team.length >= 2, JSON.stringify(r));
 });
 
+// Crasher Wake as the next boss: Quagsire (Water/Ground) is immune to Thundurus's Electric move.
+const wakeRegion = `() => { const add = (id, name, types, b) => { __POKEDEX__[id] = { id, name, types, baseStats: b }; };
+  add(130, "Gyarados", ["Water", "Flying"], { hp: 95, atk: 125, def: 79, speed: 81, special: 60, spdef: 100 });
+  add(195, "Quagsire", ["Water", "Ground"], { hp: 95, atk: 85, def: 85, speed: 35, special: 65, spdef: 65 });
+  endlessState.mapIndexInRegion = 0;
+  endlessState.currentRegion.trainers = [{ archetype: { name: "Crasher Wake", type: "Water" }, level: 47, moveTier: 2, fixedForms: true, speciesIds: [130, 195, 419], levelOffsets: [0, 0, 3] }]; }`;
+
+test("Immune targets take Struggle: Thundurus damages Quagsire (Water/Ground) on the real engine, just slowly", async (page, check) => {
+  await setup(page);
+  const r = await page.evaluate(([member, wakeRegion]) => {
+    const mk = eval(member); eval(wakeRegion)();
+    const g = __t.nextGym(), q = g.team.filter(f => f.name === "Quagsire");
+    const t = mk(642, 60, 2); t._isStarter = true; state.team = [t];
+    const x = __t.gameSim(q, true, [0], g.trainer);
+    return { theirs: x && x.theirs, eff: __t.rawEff("Electric", ["Water", "Ground"]) };
+  }, [member, wakeRegion]);
+  check(r.eff === 0 && r.theirs && !/Quagsire 100%/.test(r.theirs[0]), JSON.stringify(r));
+});
+
+test("Coverage: vs Crasher Wake a Grass catch covers Quagsire for the Electric carry, an Electric one doesn't; the cover is kept", async (page, check) => {
+  await setup(page);
+  const r = await page.evaluate(([member, wakeRegion]) => {
+    const mk = eval(member); eval(wakeRegion)();
+    const t = mk(642, 48, 2); t._isStarter = true; state.team = [t, mk(403, 44, 2), mk(398, 44, 2)];
+    const walls = __t.carryWalls().map(w => [w.foe.name, w.w]);
+    const grass = __t.coverCatchBonus({ id: 407, name: "Roserade", level: 44, types: ["Grass", "Poison"] });
+    const elec = __t.coverCatchBonus({ id: 403, name: "Shinx", level: 44, types: ["Electric"] });
+    state.team.push(mk(407, 44, 2));
+    return { walls, grass, elec, keepRose: __t.coverKeepBonus(3), keepShinx: __t.coverKeepBonus(1), keepCarry: __t.coverKeepBonus(0) };
+  }, [member, wakeRegion]);
+  check(r.walls.some(w => w[0] === "Quagsire" && w[1] === 1) && r.grass > 0.3 && r.elec === 0 && r.keepRose > 0.3 && r.keepShinx === 0 && r.keepCarry === 0, JSON.stringify(r));
+});
+
 run({ realEngine: file });

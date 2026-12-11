@@ -64,11 +64,11 @@ button:hover{border-color:var(--ink)}
 </style></head><body>
 <section class="band"><div class="wrap">
 <h1>Pokelike type chart</h1>
-<p class="lead">Read across from the attacking move's type, down to the defender's type. Every matchup is ×2, ×1, ×½ or 0, and against two types the two numbers multiply (×4 down to ×¼). In the game's battle code, eight matchups do no damage at all.</p>
-<p class="src">Taken from the game's <code>TYPE_CHART</code> and <code>getTypeEffectiveness</code> (battle code dumped 10 Dec 2026). Click a cell to read it out.</p>
-<div class="key"><span><i class="sw" style="background:var(--se);color:#fff">2</i>super effective ×2</span><span><i class="sw" style="background:var(--nve);color:var(--nveink)">½</i>not very effective ×½</span><span><i class="sw" style="background:var(--zero);color:#fff">0</i>no damage</span><span><i class="sw" style="border:1px solid var(--line)"></i>×1</span></div>
+<p class="lead">Read across from the attacking move's type, down to the defender's type. Every matchup is ×2, ×1, ×½ or 0, and against two types the two numbers multiply (×4 down to ×¼). A move never does nothing, though: against a 0 matchup the game swaps it for Struggle, a typeless 50-power hit.</p>
+<p class="src">Taken from the game's <code>TYPE_CHART</code>, <code>getTypeEffectiveness</code> and its Struggle swap (battle code dumped 10 Dec 2026). Click a cell to read it out.</p>
+<div class="key"><span><i class="sw" style="background:var(--se);color:#fff">2</i>super effective ×2</span><span><i class="sw" style="background:var(--nve);color:var(--nveink)">½</i>not very effective ×½</span><span><i class="sw" style="background:var(--zero);color:#fff">0</i>0: Struggle instead</span><span><i class="sw" style="border:1px solid var(--line)"></i>×1</span></div>
 <div class="scroll"><table class="grid" id="grid"></table></div>
-<p class="readout" id="readout" aria-live="polite">Electric against Ground: 0, no damage. This is why Thundurus can't touch Geodude, Onix or Quagsire.</p>
+<p class="readout" id="readout" aria-live="polite">Electric against Ground: 0, so Thundurus hits Geodude, Onix and Quagsire with Struggle (power 50, typeless) instead of Wildbolt Storm.</p>
 </div></section>
 <section class="band" style="padding-top:0"><div class="wrap cols">
 <div class="panel">
@@ -78,14 +78,14 @@ button:hover{border-color:var(--ink)}
 <div class="res" id="res"></div>
 </div>
 <div class="notes">
-<h2>The eight no-damage matchups</h2>
+<h2>The eight 0× matchups (Struggle instead)</h2>
 <ul class="zeros" id="zeros"></ul>
 <h2>What this means in the Tower</h2>
 <ul>
-<li>A Pokémon has one move, chosen from its own types and stats, not per target. Thundurus always uses Wildbolt Storm (Electric), so a boss with a Ground type in front stops it cold, at any level.</li>
-<li>On the game's engine, Thundurus alone loses every fight against Roark (Geodude, Onix) and Crasher Wake (Quagsire), even 40 levels up.</li>
-<li>One teammate who can hit Ground fixes it: with Floatzel (Water) at the same level, Roark goes from 0% to 100%.</li>
-<li>Ring Target (all moves neutral) is in the code but retired, and the type-changing TMs belong to the TM Overdrive challenge. In the Tower a 0 stays 0, except for the Smack Down ability, which lets Ground moves hit Flying types.</li>
+<li>A Pokémon has one move, chosen from its own types and stats, not per target. Thundurus always uses Wildbolt Storm (Electric, power 110, same-type bonus); against Ground it falls back to Struggle, about a third of the damage.</li>
+<li>On the game's engine, Thundurus alone loses to Roark at its own level but wins 10 levels up. Against Crasher Wake, Quagsire is too bulky for Struggle: Thundurus loses even 10 levels up.</li>
+<li>One teammate who hits the wall hard fixes it: Roserade (Grass, ×4 on Quagsire) behind Thundurus takes Crasher Wake to 92%.</li>
+<li>Ring Target (all moves neutral) is in the code but retired, and the type-changing TMs belong to the TM Overdrive challenge, so in the Tower the answer is a teammate.</li>
 </ul>
 </div>
 </div></section>
@@ -97,7 +97,7 @@ const COL={Normal:"#9a9a78",Fire:"#e8622b",Water:"#4c7fe6",Electric:"#d9a800",Gr
 const chip=t=>`<span class="chip" style="background:${COL[t]}">${t}</span>`;
 const sym=v=>v===2?"2":v===.5?"½":v===0?"0":"";
 const cls=v=>v===2?"v2":v===.5?"vh":v===0?"v0":"v1";
-const word=v=>v===0?"0, no damage":v===4?"×4, double super effective":v===2?"×2, super effective":v===1?"×1, neutral":v===.5?"×½, not very effective":"×¼, doubly resisted";
+const word=v=>v===0?"0, the move turns into Struggle (power 50, typeless)":v===4?"×4, double super effective":v===2?"×2, super effective":v===1?"×1, neutral":v===.5?"×½, not very effective":"×¼, doubly resisted";
 const grid=document.getElementById("grid"),out=document.getElementById("readout");
 grid.innerHTML=`<thead><tr><th class="corner">attack ↓<br>defender →</th>${T.map(t=>`<th><div class="vt">${chip(t)}</div></th>`).join("")}</tr></thead><tbody>${T.map((a,i)=>`<tr><th class="rowh">${chip(a)}</th>${T.map((d,j)=>`<td class="${cls(C[i][j])}" data-a="${i}" data-d="${j}" title="${a} vs ${d}">${sym(C[i][j])}</td>`).join("")}</tr>`).join("")}</tbody>`;
 const cells=[...grid.querySelectorAll("td")];

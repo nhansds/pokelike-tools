@@ -51,6 +51,9 @@ function engineScript(file) {
   if (typeof wgMaxHp !== "function") window.wgMaxHp = (m, hp) => hp;
   if (typeof mutPct !== "function") window.mutPct = () => 0;
   if (typeof augMult !== "function") window.augMult = () => 1;
+  // Not in the dump: a move its target is immune to (type chart 0x). The game then uses Struggle (typeless,
+  // power 50) instead, so an "immune" target still takes damage.
+  if (typeof _immuneTo !== "function") window._immuneTo = (a, mv, d) => !!mv && !mv.typeless && !mv.noDamage && typeof getTypeEffectiveness === "function" && getTypeEffectiveness(mv.type || "Normal", (d && d.types) || ["Normal"]) === 0;
   window.__engineStubs = [];
   const real = window.runBattle;
   if (typeof real === "function") {

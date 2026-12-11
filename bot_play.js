@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = "0.5.38";
+  const VERSION = "0.5.39";
   const OPTIONS = {
     tickMs: 500,
     stuckMs: 25000,
@@ -233,8 +233,8 @@
   function typeMult(atk, def) {
     try {
       const v = TYPE_CHART?.[atk]?.[def];
-      // The real game still lands "immune" hits (a Ghost move took Hoothoot from 38 to 8 HP; Morty's
-      // ghosts beat Noctowl), so an immunity only counts as a strong resistance.
+      // An "immune" target still takes damage: the game swaps the move for Struggle (typeless, power 50; a Ghost
+      // move took Hoothoot from 38 to 8 HP), so an immunity only counts as a strong resistance.
       return v === undefined ? 1 : v === 0 ? 0.25 : v;
     } catch (_) { return 1; }
   }
@@ -2471,14 +2471,88 @@
   }
   // Catch value for picking: half the hand score's fight part, half the measurement, plus what isn't about
   // fights (Pokedex, shiny collecting).
+  // ---- Coverage (tower) ----
+  // A Pokemon has one move, picked from its own types, not per target. Against a type that move does nothing
+  // to, the game swaps it for Struggle (typeless, power 50), and at x1/2 it is weak too: Thundurus (Electric) vs
+  // Quagsire or Geodude. A teammate whose move hits those foes hard covers the carry. Coverage counts the
+  // bosses still ahead in the region: each foe the carry is walled by, times how well the best teammate hits it.
+  const COVER_POINTS = 0.8;
+  function rawEff(type, defTypes) {
+    try { if (typeof getTypeEffectiveness === "function") return getTypeEffectiveness(type, defTypes && defTypes.length ? defTypes : ["Normal"]); } catch (_) {}
+    let v = 1;
+    for (const d of defTypes || []) { const x = (typeof TYPE_CHART !== "undefined" && TYPE_CHART?.[type]?.[d]); v *= x === undefined || x === false ? 1 : x; }
+    return v;
+  }
+  // The move type m attacks with (the game's own pick when it can tell; else its best type for this foe).
+  function moveTypeOf(m, foe) {
+    try { if (typeof resolveMove === "function") { const mv = resolveMove(m); if (mv && mv.type && !mv.noDamage) return mv.type; } } catch (_) {}
+    const ts = m.types && m.types.length ? m.types : ["Normal"];
+    return ts.reduce((a, t) => (rawEff(t, foe.types) > rawEff(a, foe.types) ? t : a), ts[0]);
+  }
+  // How badly the carry is walled by foe: 0x (Struggle) 1, x1/4 0.8, x1/2 0.4, else 0.
+  const wallOf = e => (e <= 0 ? 1 : e <= 0.25 ? 0.8 : e <= 0.5 ? 0.4 : 0);
+  let coverCache = null;
+  function carryWalls() {
+    if (!isTower()) return [];
+    const carry = towerCarry();
+    if (!carry) return [];
+    const i = towerMapIndex(), bosses = towerBosses().slice(i);
+    const ck = JSON.stringify([i, bosses.map(g => g.name), carry.speciesId, carry.tmMove || null, carry.moveTier]);
+    if (coverCache && coverCache.ck === ck) return coverCache.walls;
+    const walls = [];
+    bosses.forEach((g, k) => {
+      for (const f of g.team || []) {
+        if (!f || !f.types) continue;
+        const w = wallOf(rawEff(moveTypeOf(carry, f), f.types));
+        if (w > 0) walls.push({ boss: g.name, foe: f, w: w * (k === 0 ? 1 : 0.5) });
+      }
+    });
+    coverCache = { ck, walls };
+    return walls;
+  }
+  // How well member m answers foe f: x2 or more 1, x1 0.5, less 0; low levels count less.
+  function counterOf(m, f) {
+    if (!m || !f) return 0;
+    const e = rawEff(moveTypeOf(m, f), f.types);
+    const hit = e >= 2 ? 1 : e >= 1 ? 0.5 : 0;
+    return hit * Math.max(0.3, Math.min(1, (m.level || 1) / Math.max(1, f.level || 1)));
+  }
+  function coverScore(team) {
+    const walls = carryWalls();
+    if (!walls.length) return 0;
+    const carry = towerCarry(), mates = (team || []).filter(m => m && m !== carry);
+    let v = 0;
+    for (const x of walls) v += x.w * Math.max(0, ...mates.map(m => counterOf(m, x.foe)));
+    return v;
+  }
+  // Catch points for the coverage card adds (in place of member replace, or added); the replaced member's loss
+  // is left to coverKeepBonus (keepValue), so it isn't counted twice.
+  function coverCatchBonus(card, replace = null) {
+    if (!isTower() || !card || !carryWalls().length) return 0;
+    const team = (state.team || []).filter(Boolean);
+    const lvl = card.level || 1;
+    let cand = null;
+    try { cand = catchCandidate(card, lvl); } catch (_) { cand = null; }
+    if (!cand) cand = { name: card.name, speciesId: card.id, types: card.types || [], level: lvl, baseStats: card.bs || {} };
+    const without = replace == null ? team : team.filter((_, k) => k !== replace);
+    return Math.min(2.5, COVER_POINTS * Math.max(0, coverScore([...without, cand]) - coverScore(without)));
+  }
+  // Keep value of member i for coverage: what the team loses without it.
+  function coverKeepBonus(i) {
+    if (!isTower() || !state.team?.[i] || isCarryAt(i) || !carryWalls().length) return 0;
+    const team = state.team.filter(Boolean);
+    return Math.min(2.5, COVER_POINTS * Math.max(0, coverScore(team) - coverScore(team.filter(m => m !== state.team[i]))));
+  }
   function catchPickValue(hand, card, replace = null) {
     let m = null;
     try { m = catchMeasured(card, replace); } catch (_) { m = null; }
-    let build = 0;
-    try { build = buildCatchBonus(card, replace); } catch (_) { build = 0; }
-    if (m == null) return { v: hand + build, hand, m: null, build };
+    // Plan and coverage gains; what the replaced member held is already in hand (hand gain = offer - keepValue).
+    let build = 0, cover = 0;
+    try { build = buildCatchBonus(card, replace) + (replace != null ? buildKeepBonus(replace) : 0); } catch (_) { build = 0; }
+    try { cover = coverCatchBonus(card, replace); } catch (_) { cover = 0; }
+    if (m == null) return { v: hand + build + cover, hand, m: null, build, cover };
     const extra = (card.shiny ? shinyBonus() : 0) + (card.newDex ? dexBonus() : 0);
-    return { v: 0.5 * (hand - extra) + 0.5 * m + extra + build, hand, m, build };
+    return { v: 0.5 * (hand - extra) + 0.5 * m + extra + build + cover, hand, m, build, cover };
   }
   // Relic value for picking: hand value blended with the measurement when there is one.
   function relicPickValue(r) {
@@ -2660,7 +2734,9 @@
       const n = counts[t] || 0, w = traitW(t);
       v += n > 0 && n % 2 === 0 ? 0.8 * w + 0.3 * relicsWaitingOn(t) : 0.15 * w;
     }
-    return v + shiny + buildKeepBonus(i);
+    let cover = 0;
+    try { cover = coverKeepBonus(i); } catch (_) { cover = 0; }
+    return v + shiny + buildKeepBonus(i) + cover;
   }
   // Once the run has a good carry, the rest of the team doesn't have to be the strongest possible, so keep the
   // shinies we have: a shiny member is only replaced (catch or Wonder Trade) by a clearly better offer.
@@ -3972,13 +4048,21 @@
         const out = [`// Pokelike battle code, dumped by Pokelike bot v${VERSION} on ${new Date().toISOString()}`,
           `// ${location.host}. Obfuscated text lookups resolved where possible. Read-only dump, for working out the game's maths.`];
         const consts = new Set(), done = [];
-        for (const n of [...names].sort()) {
-          const f = look(n);
-          if (typeof f !== "function" || isNative(f)) continue;
-          let src; try { src = deob(Function.prototype.toString.call(f)); } catch (_) { continue; }
-          out.push(`\n// ===== ${n}\n${src}`);
-          done.push(n);
-          for (const c of src.match(/\b[A-Z][A-Z0-9_]{3,}\b/g) || []) consts.add(c);
+        // Also the _helpers the dumped code calls (_immuneTo decides when a move turns into Struggle), a few rounds deep.
+        let queue = [...names].sort();
+        const seen = new Set(queue);
+        for (let round = 0; round < 4 && queue.length; round++) {
+          const more = [];
+          for (const n of queue) {
+            const f = look(n);
+            if (typeof f !== "function" || isNative(f)) continue;
+            let src; try { src = deob(Function.prototype.toString.call(f)); } catch (_) { continue; }
+            out.push(`\n// ===== ${n}\n${src}`);
+            done.push(n);
+            for (const c of src.match(/\b[A-Z][A-Z0-9_]{3,}\b/g) || []) consts.add(c);
+            for (const h of src.match(/\b_[A-Za-z][\w$]*(?=\s*\()/g) || []) if (!seen.has(h)) { seen.add(h); more.push(h); }
+          }
+          queue = more.sort();
         }
         const cfun = (k, v) => (typeof v === "function" ? deob(Function.prototype.toString.call(v)) : v);
         let nConst = 0;
@@ -4012,6 +4096,18 @@
         if (!p) { console.log("[Pokelike Bot] no build plan (not in the tower, the engine can't be used, or nothing beats the team now)"); return null; }
         console.log(`[Pokelike Bot] build plan: ${p.label} | slots ${JSON.stringify(p.slots)} | +${p.value.toFixed(2)} Bracers vs ${p.vs.join(" and ")} | open: ${JSON.stringify(planMissing(p))}`);
         return p;
+      },
+      // Foes in the region's bosses ahead that the carry's move barely hurts (0x means Struggle), and who covers them.
+      coverage() {
+        const carry = towerCarry(), walls = carryWalls();
+        if (!carry || !walls.length) { console.log("[Pokelike Bot] coverage: the carry's move hits every boss foe ahead at x1 or better"); return []; }
+        const mates = (state.team || []).filter(m => m && m !== carry);
+        const rows = walls.map(x => {
+          const best = mates.map(m => ({ m, c: counterOf(m, x.foe) })).sort((a, z) => z.c - a.c)[0];
+          return { boss: x.boss, foe: `${x.foe.name} (${(x.foe.types || []).join("/")}) L${x.foe.level}`, carryHit: rawEff(moveTypeOf(carry, x.foe), x.foe.types), wall: +x.w.toFixed(2), cover: best && best.c > 0 ? `${best.m.name} ${best.c.toFixed(2)}` : "none" };
+        });
+        console.table(rows);
+        return rows;
       },
       bossCurve() {
         const pts = engineBossCurve();
