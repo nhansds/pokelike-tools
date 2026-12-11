@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = "0.5.44";
+  const VERSION = "0.5.45";
   const OPTIONS = {
     tickMs: 500,
     stuckMs: 25000,
@@ -1656,6 +1656,9 @@
       if (slug == null && typeof id === "number" && !dexById(id) && typeof POKEMON_FORM_SPRITE_IDS !== "undefined")
         slug = Object.keys(POKEMON_FORM_SPRITE_IDS).find(k => POKEMON_FORM_SPRITE_IDS[k] === id) || null;
       if (!slug) return null;
+      // The game's Pokedex has most forms under their slug, with their own types and stats: use that first.
+      const own = dexById(slug);
+      if (own && own.baseStats) return { ...own, id: own.id ?? slug, formSlug: slug };
       const baseId = typeof POKEMON_FORM_SLUGS !== "undefined" ? POKEMON_FORM_SLUGS[slug] : null;
       const base = baseId != null ? dexById(baseId) : null;
       if (!base) return null;
@@ -4106,6 +4109,8 @@
         const WANT = /battle|damage|calc|stat|stage|trait|passive|relic|poison|status|crit|heal|held|item|move|attack|turn|fight|burn|freez|paraly|sleep|flinch|execute|faint|speed|level|exp|endless|tower|buff|nerf|boss|trainer|mega|weather|splash|drain|recoil|dodge|effect|hit|tier|shiny|berry|gem|plate|memory|tera|zmove|ability|accuracy|miss|priority|switch|ko\b|onKo|team|enemy|foe|power|tm|tutor/i;
         const UI = /^(render|draw|show|hide|update.*(ui|hud|screen|display)|anim|play(sound|music|sfx)|sfx|toast|tooltip|open.*modal|close.*modal|build.*html|.*html$)/i;
         const look = name => {
+          // The bot wraps runBattleScreen (its fight log): dump the game's own one.
+          if (name === "runBattleScreen" && typeof window.__pokelikeBotOrigRunBattleScreen === "function") return window.__pokelikeBotOrigRunBattleScreen;
           try { return new Function(`return typeof ${name} !== "undefined" ? ${name} : undefined`)(); } catch (_) { return window[name]; }
         };
         const decoders = {};
