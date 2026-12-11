@@ -37,6 +37,11 @@ function engineScript(file) {
   // The dump also lists built-ins it saw used (JSON, Math...): never replace those.
   const builtin = new Set(["JSON", "Math", "Reflect", "Intl", "Atomics", "Number", "String", "Object", "Array", "Date", "Promise", "Map", "Set", "Symbol", "Error", "RegExp", "Boolean"]);
   for (const [name, body] of chunks) { if (builtin.has(name.replace(/^const /, ""))) continue; try { (0, eval)(body); } catch (e) { window.__engineBad.push(name + ": " + e.message); } }
+  // Dumps made before 0.5.34 wrote Sets as {}: rebuild them (the legendary set from LEGENDARY_IDS, the rest empty).
+  for (const n of ["LEGENDARY_ID_SET", "ALL_CATCHABLE_IDS", "NEVER_WILD_IDS", "ACHX_NOT_IN_TOTAL", "BFX_LEGACY_MOVES", "GEN2_ONLY_TRAINER_KEYS", "MISCLICK_ITEM_IDS", "TOWER_BG_TYPES"]) {
+    const v = window[n];
+    if (v && !(v instanceof Set) && typeof v === "object" && !Array.isArray(v) && !Object.keys(v).length) window[n] = new Set(n === "LEGENDARY_ID_SET" && Array.isArray(window.LEGENDARY_IDS) ? LEGENDARY_IDS : []);
+  }
   // Seeded generator in place of the game's (same calls: rng(), seedRng(n), getRngSeed()).
   let s = 1;
   window.seedRng = x => { s = x >>> 0; };

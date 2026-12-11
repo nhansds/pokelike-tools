@@ -55,12 +55,17 @@ and starts the next run by itself after a win or a loss.
 - **Catches (tower):** each catch card is also played on the game's engine against the next boss and the
   region's last boss: added to the team, or with a full team in place of the two members it would most likely
   replace (never the carry). It is played in the form it will have at that level and with its line's permanent
-  stat buffs. The gain counts in Power Bracer units (Bracer = 2.5 catch points) and is blended half and half
+  stat buffs. The gain counts in Power Bracer units (Bracer = 0.8 catch points, tuned on real fights) and is blended half and half
   with the hand score. Measured catches are marked `~` in the log.
 - **Levels (tower):** route planning plays the next boss on the game's engine with the team 0-24 levels higher, so
   a path's trainer and battle levels count by what they really do against that boss. When the boss is lost at
   today's levels, catch nodes count much less. Relics and passives are measured against a fight that is a
   contest: an easy boss is played some levels higher for the measurement.
+- **Tuned on real fights:** the hand-set relic values and passive weights were fitted to the game's real battle
+  engine over 74 boss fights (every region's gym leaders and Elite Four, with their held items and passive bonuses,
+  against varied teams): 32 relics that work for any team got a correction (Hard Stone, Iron Ball, Rock Incense,
+  Dusk Stone x3; Wise Glasses x1.5; Power Herb x0.45; Berry Juice x0.4), and each passive's weight was rescaled.
+  `node tests/tune.js` repeats it (see `tests/README.md`).
 - **Passives (tower):** each passive's weight is half a hand-set weight and half what one more level of it does in
   the next boss fight on the game's engine (Bug, which gives levels after fights, keeps the hand weight).
 - **Catches, items, Move Tutors, Wonder Trades:** picks what helps most against the gyms still ahead,
@@ -103,6 +108,7 @@ Set in the game tab's console, e.g. `localStorage.setItem("pokelikeBotRegion", "
 | `pokelikeBotAutoItems` | on | `0`: choose and use items yourself. |
 | `pokelikeBotLearning` | on | `0`: fixed rules, no learned decisions. |
 | `pokelikeBotReroll` | on | `0`: never reroll the first story map. |
+| `pokelikeBotSimRuns` | `12` | Fights per estimate when the bot plays a fight on the game's engine (4-200). More is steadier and slower. |
 | `pokelikeBotDexBonus` | `0.8` | Extra catch value for a species you have never caught (fills the Pokédex). `0` turns it off; higher favours new species more.  Tower: only on stages already cleared. |
 
 `pokelikeBotMode` (`story`/`tower`) is set by the bot itself from the last run it saw.

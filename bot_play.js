@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = "0.5.33";
+  const VERSION = "0.5.35";
   const OPTIONS = {
     tickMs: 500,
     stuckMs: 25000,
@@ -985,7 +985,12 @@
     if (t.maxTraitTier) for (const k of Object.keys(q)) if (q[k] > t.maxTraitTier) q[k] = t.maxTraitTier;
     return q;
   }
-  const GAME_SIM_RUNS = 12;
+  // Fights per estimate (pokelikeBotSimRuns, 4-200; default 12). More is steadier and slower.
+  const GAME_SIM_RUNS_DEFAULT = 12;
+  function gameSimRuns() {
+    const v = Number(localStorage.getItem("pokelikeBotSimRuns"));
+    return localStorage.getItem("pokelikeBotSimRuns") != null && isFinite(v) && v > 0 ? Math.max(4, Math.min(200, Math.round(v))) : GAME_SIM_RUNS_DEFAULT;
+  }
   // opts.passives: play it with this relic list instead of ours (to measure what a relic does).
   // Each of the 12 runs uses a fixed seed, so two calls differ only by what was changed (paired comparison).
   function gameSim(foes, healed, order, trainer, opts = {}) {
@@ -997,7 +1002,7 @@
     // another trait bonus are different fights.
     let enemyTiers = null;
     try { enemyTiers = bossTraitTiers(foes, trainer || foes.trainer); } catch (_) { enemyTiers = null; }
-    const key = JSON.stringify([order, healed, team.map(m => [m.speciesId, m.level, m.currentHp, m.heldItem?.id, m.moveTier, m.types]), foes.map(f => [f.speciesId, f.level, f.heldItem?.id, f.currentHp, f.types]), enemyTiers, passives.map(p => p.id), opts.tierAdd || null, opts.levelAdd || 0]);
+    const key = JSON.stringify([order, healed, team.map(m => [m.speciesId, m.level, m.currentHp, m.heldItem?.id, m.moveTier, m.types]), foes.map(f => [f.speciesId, f.level, f.heldItem?.id, f.currentHp, f.types]), enemyTiers, passives.map(p => p.id), opts.tierAdd || null, opts.levelAdd || 0, gameSimRuns()]);
     if (gameSimCache.has(key)) return gameSimCache.get(key);
     let saved = null;
     try { saved = getRngSeed(); } catch (_) {}
@@ -1006,7 +1011,8 @@
     const aliveN = team.map(() => 0);
     try {
       if (!enemyTiers) enemyTiers = bossTraitTiers(foes, trainer || foes.trainer);
-      for (let r = 0; r < GAME_SIM_RUNS; r++) {
+      const runs = gameSimRuns();
+      for (let r = 0; r < runs; r++) {
         const mine = order.map(i => { const c = opts.levelAdd ? shiftLevel(team[i], opts.levelAdd) : cloneMon(team[i]); if (healed) c.currentHp = c.maxHp; return c; });
         const theirs = foes.map(cloneMon);
         const ourTiers = computeTraitTiers(team, 0, passives, theirs) || {};
@@ -1028,7 +1034,7 @@
     } finally {
       try { seedRng(saved); } catch (_) {}
     }
-    const n = GAME_SIM_RUNS, wonShare = wins / n;
+    const n = gameSimRuns(), wonShare = wins / n;
     // Smoothed so 12/12 wins reads as about 96%, not certain.
     const out = { p: (wins + 0.5) / (n + 1), won: wonShare >= 0.5, wonShare, margin: margin / n, alive: aliveN.map(a => a / n), game: true,
       ours: (last?.pTeam || []).map(m => `${m.name} ${Math.max(0, Math.round(100 * (m.currentHp || 0) / Math.max(1, m.maxHp || 1)))}%`),
@@ -1793,8 +1799,10 @@
   //   Ground    enemy -1 Speed stage (only for a slow carry)
   //   Rock      33/67/100%: +1/+2/+3 DEF & SpDEF after attacking
   //   Fighting  survivors +ATK when one of ours faints: the carry leads, so it rarely fires
-  const TRAIT_W = { Bug: 1.7, Dragon: 1.6, Fire: 1.4, Electric: 1.4, Water: 1.35, Flying: 1.3, Dark: 1.3, Grass: 1.2,
-    Fairy: 1.1, Steel: 1.1, Poison: 1, Ghost: 1, Psychic: 1, Normal: 1, Ice: 0.9, Ground: 0.9, Rock: 0.8, Fighting: 0.4 };
+  // Tuned on the game's real battle engine (tests/tune.js, 2026-12-11): the hand weights from the descriptions
+  // scaled by what one more level of each passive did over 74 boss fights (gym leader and Elite Four teams with
+  // their held items and passive bonuses, varied teams and relics). Bug acts after fights and keeps its weight.
+  const TRAIT_W = { Bug: 1.7, Fairy: 1.66, Fire: 1.65, Ground: 1.58, Flying: 1.55, Fighting: 1.49, Normal: 1.43, Poison: 1.36, Rock: 1.33, Dark: 1.18, Ghost: 1.13, Steel: 1.12, Dragon: 1.03, Psychic: 1.02, Water: 1.01, Electric: 0.92, Grass: 0.72, Ice: 0.66 };
   // Owned relics that only work once a trait is active (Flame Plate needs the Fire trait; Flying Gem, Swift Wing
   // and Flyinium Z need Speed boosts, which the Flying trait gives).
   function relicsWaitingOn(type) {
@@ -2108,7 +2116,7 @@
   // gain, so a relic that helps this team against this boss twice as much as Bracer reads 9. The final value is
   // half the hand-set value (which also knows the later fights and snowballing) and half the measurement.
   // Relics that act outside fights (levels, XP, catches, shinies, extra relics, charms) keep the hand value.
-  const RUN_LONG_RELICS = new Set(["bug_relevel", "post_combat_lvl", "ko_maxhp", "exp_share", "shiny_rate", "legend_catch", "oval_charm",
+  const RUN_LONG_RELICS = new Set(["rotom_catalog", "bug_relevel", "post_combat_lvl", "ko_maxhp", "exp_share", "shiny_rate", "legend_catch", "oval_charm",
     "dowsing_machine", "st_eevium_z", "st_bug_tera", "st_bug_memory", "z_bug"]);
   const isRunLongRelic = r => !r || !r.id || RUN_LONG_RELICS.has(r.id) || /\bcharm\b/i.test(String(r.desc || ""));
   const keyOfSim = sim => (sim.wonShare != null ? sim.wonShare : sim.won ? 1 : 0) * 10 + (sim.margin || 0);
@@ -2196,7 +2204,9 @@
   // in Power Bracer units: Bracer's gain in the same fight = CATCH_PB_POINTS catch points.
   // Fights are played as a contest: when the boss is lost at today's levels our team (and the card) are played
   // some levels up, about the levels we would have by then; when it is won every time, the boss is played up.
-  const CATCH_PB_POINTS = 2.5;
+  // 0.8: the spread of the measured half matches the hand half over 284 catch cards in real fights (tests/tune.js),
+  // so the two count equally. (2.5 made the measurement three times louder than the hand score.)
+  const CATCH_PB_POINTS = 0.8;
   let catchMeasureCtx = null;
   function catchTemplate() {
     const team = (state.team || []).filter(Boolean), carry = towerCarry();
@@ -2328,6 +2338,18 @@
     const fit = isTower() ? Math.max(0.4, Math.min(1, traitFit(type))) : 1;
     return lvl * fit;
   }
+  // Per-relic corrections from real fights (tests/tune.js, 2026-12-11): each relic's average measured value over
+  // 74 boss fights divided by its average hand value, x0.3 to x3. Only relics that work for any team: ones tied
+  // to a type or passive, and combo relics that need another source (stat drops, poison, paralysis, dodges, heals)
+  // keep the hand value; in a run they are measured on the real team anyway.
+  const RELIC_TUNE = {
+    no_item_buff: 3, def_onhit_all: 3, slow_armor: 3, dark_dodge: 3, enigma_berry: 3, eot_def: 3,
+    enemy_recoil: 2.89, ground_eot_slow: 2.63, rand_nerf: 2.07, dmg_cap: 1.85, dark_splash: 1.79,
+    speed_diff: 1.74, crit_overflow: 1.73, booster_energy: 1.69, rand_start: 1.65, ko_boost: 1.62,
+    poison_onhit: 1.56, shield_guard: 1.56, eot_atk: 1.53, rand_boost: 1.46, crit_flinch: 1.37,
+    clear_amulet: 1.26, speed_start: 1.2, lead_speed: 0.81, lifesteal: 0.74, ground_memory: 0.6,
+    onhit_ramp: 0.45, berry_juice: 0.41, spa_specs: 0.3, all_half: 0.3, poison_guard: 0.3, poison_armor: 0.3
+  };
   function relicValueBase(r) {
     if (!r) return 1;
     const id = r.id;
@@ -2342,6 +2364,7 @@
       if (e.t) v *= carryTypes.includes(e.t) ? 1 : 0.15;          // only the backups would use it
       else if (e.trait) v *= passiveRelicFit(e.trait);
       else if (need) v *= carryTypes.includes(need) ? 1 : 0.2;
+      if (RELIC_TUNE[id] != null) v *= RELIC_TUNE[id];
       if (r.curse) v = Math.min(v, -3);
       return v;
     }
@@ -3795,10 +3818,12 @@
         let nConst = 0;
         for (const c of [...consts].sort()) {
           const v = look(c);
-          if (v == null || typeof v === "function") continue;
-          let json; try { json = JSON.stringify(v, cfun, 1); } catch (_) { continue; }
+          if (v == null || typeof v === "function" || v === JSON || v === Math) continue;
+          // Sets and Maps keep their contents (JSON would write {}).
+          const val = v instanceof Set ? [...v] : v instanceof Map ? [...v.entries()] : v;
+          let json; try { json = JSON.stringify(val, cfun, 1); } catch (_) { continue; }
           if (!json || json.length > 400000) continue;
-          out.push(`\n// ===== const ${c}\nconst ${c} = ${json};`);
+          out.push(`\n// ===== const ${c}\nconst ${c} = ${v instanceof Set ? `new Set(${json})` : v instanceof Map ? `new Map(${json})` : json};`);
           nConst++;
         }
         const text = out.join("\n");

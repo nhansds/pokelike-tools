@@ -112,14 +112,14 @@ test("Carry: a catch sharing the carry's type scores higher", async (page, check
   check(r.flying > r.water, JSON.stringify(r));
 });
 
-test("Carry: attack and healing relics beat defensive ones, even when the defense relic matches the carry's type", async (page, check) => {
+test("Relics tuned on real fights: Power Bracer first; Hard Stone (defense, x3 in real fights) now above Big Root (x0.74)", async (page, check) => {
   await tower(page);
   const r = await page.evaluate(() => {
     const carry = mon(74, 20, 1, 0); carry._isStarter = true; state.team = [carry]; // Geodude: Rock carry
     const v = id => __t.relicValue(PASSIVE_ITEM_POOL.find(p => p.id === id));
     return { bracer: v("power_bracer"), root: v("lifesteal"), band: v("crit_boost"), stone: v("def_onhit_all") };
   });
-  check(r.bracer > r.root && r.root > r.stone && r.band > r.stone, JSON.stringify(r));
+  check(r.bracer > r.stone && r.stone > r.root && r.band > r.root, JSON.stringify(r));
 });
 
 test("Starting relics: Aerodactyl (ATK 105, DEF 65) takes Flying Memory, not Relic Statue; Onix (DEF 160) wants Relic Statue", async (page, check) => {
@@ -195,14 +195,14 @@ test("Trait weights: with a slow carry a Flying tier beats a Steel tier; a Flyin
   check(r.fly > r.steel && r.flyGem > r.fly, JSON.stringify(r));
 });
 
-test("Trait weights from the game's descriptions: with a fast carry Water beats Normal and Steel, Fighting is last", async (page, check) => {
+test("Trait weights tuned on real fights: Fighting is no longer last; Flying still counts little for a fast carry", async (page, check) => {
   await tower(page);
   const r = await page.evaluate(() => {
     const carry = mon(142, 12, 1, 0); carry._isStarter = true; state.team = [carry, mon(16, 10, 1, 0)]; state.passives = [];
     const b = t => __t.towerTraitBonus([t], [{ type: t, have: 2, next: 4, tier: 1, isNew: true }]);
     return Object.fromEntries(["Water", "Normal", "Steel", "Poison", "Fighting", "Flying"].map(t => [t, b(t)]));
   });
-  check(r.Water > r.Normal && r.Water > r.Steel && r.Water > r.Flying && r.Fighting < Math.min(r.Normal, r.Steel, r.Poison), JSON.stringify(r));
+  check(r.Fighting > r.Steel && r.Fighting > r.Water && r.Flying < Math.min(r.Water, r.Normal, r.Steel), JSON.stringify(r));
 });
 
 test("Pokedex: a species never caught gets a catch bonus (game's Pokedex first, else the bot's own record)", async (page, check) => {
@@ -529,7 +529,7 @@ test("Catches played on the game engine: card added (or in a member's place) in 
     && Math.abs(r.blend.v - (0.5 * 1 + 0.5 * r.pika)) < 1e-9 && r.seed === 5, JSON.stringify(r));
 });
 
-test("Snowball: stacking boosts (Power Herb, Wise Glasses) rank with Power Bracer; Sun Stone grows with boost sources", async (page, check) => {
+test("Real fights: Wise Glasses ranks with Power Bracer, Power Herb far below it (x0.45); Sun Stone grows with boost sources", async (page, check) => {
   await tower(page);
   const r = await page.evaluate(() => {
     const carry = mon(142, 12, 1, 0); carry._isStarter = true; state.team = [carry]; state.passives = [];
@@ -538,7 +538,7 @@ test("Snowball: stacking boosts (Power Herb, Wise Glasses) rank with Power Brace
     state.passives = [{ id: "onhit_ramp" }, { id: "eot_atk" }, { id: "rand_boost" }]; a.sun3 = v("st_sun_stone");
     return a;
   });
-  check(r.herb >= 4 && r.glasses >= 4 && r.shell < 2 && r.sun3 > r.sun0 + 1, JSON.stringify(r));
+  check(r.glasses >= 4.5 && r.herb < 2.5 && r.shell > r.herb && r.sun3 > r.sun0 + 1, JSON.stringify(r));
 });
 
 test("Tower learning: relics from runs that beat more bosses get a bonus, ones from short runs a penalty", async (page, check) => {
