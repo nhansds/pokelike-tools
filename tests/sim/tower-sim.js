@@ -63,7 +63,7 @@ async function openSim(opts = {}) {
   const browser = await chromium.launch();
   const page = await browser.newPage({ viewport: { width: 1200, height: 900 } });
   const errors = [], logs = [];
-  page.on("pageerror", e => errors.push(e.message));
+  page.on("pageerror", e => errors.push(String(e.stack || e.message).split("\n").slice(0, 4).join(" / ")));
   page.on("console", m => { const t = m.text(); if (opts.verbose || /\[sim\]/.test(t)) console.log(t.slice(0, 400)); logs.push(t); });
   const html = skeleton(src);
   await page.route("http://sim.test/**", r => {
@@ -79,17 +79,24 @@ async function openSim(opts = {}) {
   // Names the code calls that are not in the dump (closures, UI helpers the dumper could not reach): empty
   // functions that note each call (window.__simStubCalls), so a missing piece shows instead of crashing the run.
   const called = new Set([...src.matchAll(/(?<![.\w$'"])([A-Za-z_$][\w$]*)\s*\(/g)].map(m => m[1]));
-  await page.evaluate(([names, called]) => {
+  // Missing variables the code uses as a Set or a Map (the game's own `let _ckConfirmed = new Set()`): start empty.
+  const asSet = new Set([...src.matchAll(/(?<![.\w$'"])(_[A-Za-z][\w$]*)(?:\.|\[['"])(?:has|add)\b/g)].map(m => m[1]));
+  const asArr = new Set([...src.matchAll(/(?<![.\w$'"])(_[A-Za-z][\w$]*)(?:\.|\[['"])(?:push|shift|splice)\b/g)].map(m => m[1]));
+  const asMap = new Set([...src.matchAll(/(?<![.\w$'"])(_[A-Za-z][\w$]*)(?:\.|\[['"])(?:get|set)\b/g)].map(m => m[1]));
+  await page.evaluate(([names, called, asSet, asMap, asArr]) => {
     window.__simStubCalls = {};
     const kw = new Set(["if", "for", "while", "switch", "catch", "function", "return", "typeof", "await", "new", "super", "import"]);
     for (const n of names) {
       try {
         if (n in window) continue;
-        if (called.includes(n) && !kw.has(n)) window[n] = (...a) => { window.__simStubCalls[n] = (window.__simStubCalls[n] || 0) + 1; return undefined; };
+        if (asArr.includes(n)) window[n] = [];
+        else if (asMap.includes(n)) window[n] = new Map();
+        else if (asSet.includes(n)) window[n] = new Set();
+        else if (called.includes(n) && !kw.has(n)) window[n] = (...a) => { window.__simStubCalls[n] = (window.__simStubCalls[n] || 0) + 1; return undefined; };
         else window[n] = undefined;
       } catch (_) {}
     }
-  }, [identifiers(src), [...called]]);
+  }, [identifiers(src), [...called], [...asSet], [...asMap], [...asArr]]);
   // Sets and Maps the dump wrote as {} (empty ones, or older dumps): rebuilt from how the code uses them.
   const empties = [...src.matchAll(/^const ([A-Za-z_$][\w$]*) = \{\};?$/gm)].map(m => m[1]);
   const kinds = {};
@@ -109,6 +116,9 @@ async function openSim(opts = {}) {
     window._hoverEnabled = false; window._lang = "en"; window._langReady = true; window._pokeUidCounter = 1;
     window.AudioManager = { init() {}, applySettings() {}, play() {} };
     window.showToast = () => {};
+    // No achievements, toasts or unlock pop-ups in the sim (they only draw and save).
+    window.achievementsSuppressed = () => true;
+    window.showAchievementToast = () => {};
     window._EN_GENERIC_TRAINER_KEYS = window._EN_GENERIC_TRAINER_KEYS || {};
     window._ITEM_SPRITE_BASE = window._ITEM_SPRITE_BASE || "img/items/";
     window._ITEM_SPRITE_REMOTE = window._ITEM_SPRITE_REMOTE || "https://items.invalid/";
@@ -219,7 +229,7 @@ async function main() {
   for (let r = 0; r < runs; r++) {
     const t0 = Date.now();
     const res = await playRun(page, { stage, log: process.env.VERBOSE === "1" ? console.log : () => {} });
-    res.beaten = res.end === "won" ? 9 : ((res.region || 1) - 1) * 3 + (res.map || 0);
+    res.beaten = res.end === "won" ? 9 : Math.min(9, ((res.region || 1) - 1) * 3 + (res.map || 0));
     console.log(`run ${r + 1}: ${res.end} after ${res.beaten} bosses (region ${res.region} map ${res.map}) in ${((Date.now() - t0) / 1000).toFixed(0)}s | ${res.lastTeam || res.team}${res.err ? "\n  " + res.err : ""}`);
     out.push(res);
     if (res.end === "error" || res.end === "stuck") break;

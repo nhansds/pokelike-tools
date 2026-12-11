@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = "0.5.46";
+  const VERSION = "0.5.47";
   const OPTIONS = {
     tickMs: 500,
     stuckMs: 25000,
@@ -3492,7 +3492,10 @@
       const team = (state.team || []).filter(Boolean);
       const items = clickablesIn(root || document.body).filter(el => el !== cancel && !/cancel|skip|back|release none|don.?t|leave/i.test(norm(el.innerText) + " " + el.id));
       const add = items.find(el => ADD_RE.test(norm(el.innerText) + " " + el.id) && !el.querySelector(".poke-card"));
-      if (team.length < 6 && add) { legendaryAt = 0; lastActionAt = Date.now(); clickEl(add); logDecision("legendary", [], "added"); return `legendary: added to the team (${norm(add.innerText).slice(0, 20) || add.id})`; }
+      // With room on the team the game adds the legendary when its own card (#swap-incoming) is clicked.
+      const incoming = document.querySelector("#swap-incoming .poke-card");
+      const addEl = add || (team.length < 6 && incoming && visible(incoming) ? incoming : null);
+      if (team.length < 6 && addEl) { legendaryAt = 0; lastActionAt = Date.now(); clickEl(addEl); logDecision("legendary", [], "added"); return `legendary: added to the team (${norm(addEl.innerText).slice(0, 20) || addEl.id})`; }
       const list = document.getElementById("swap-choices") || root;
       let cards = [...(list?.querySelectorAll(".poke-card") || [])].filter(visible);
       const all = [...(root?.querySelectorAll(".poke-card") || [])].filter(visible);
