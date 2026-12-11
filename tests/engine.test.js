@@ -82,16 +82,17 @@ test("Catches on the real engine: vs Aaron (Bug/Grass) a Fire catch is measured 
   check(r.fire != null && r.grass != null && r.fire > r.grass, JSON.stringify(r));
 });
 
-test("Relics on the real engine: Power Bracer is the 4.5 yardstick; a Ghost-only relic does nothing for an Electric team", async (page, check) => {
+test("Relics on the real engine: Power Bracer is the 4.5 yardstick; a Ghost-only relic counts only if the build plan has Ghost teammates", async (page, check) => {
   await setup(page, { mapIdx: 1 });
   const r = await page.evaluate(member => {
     const mk = eval(member);
     const t = mk(642, 24); t._isStarter = true; state.team = [t, mk(403, 24)]; state.passives = [];
     const rel = id => PASSIVE_ITEM_POOL.find(x => x.id === id);
     const ghost = PASSIVE_ITEM_POOL.find(x => /Ghost Pok/.test(x.desc || "") && !x.curse && !x.retired);
-    return { bracer: __t.relicMeasured(rel("power_bracer")), ghost: ghost ? [ghost.id, __t.relicMeasured(ghost)] : null, stubs: window.__engineStubs };
+    return { bracer: __t.relicMeasured(rel("power_bracer")), ghost: ghost ? [ghost.id, __t.relicMeasured(ghost)] : null, plan: __t.buildPlan(), stubs: window.__engineStubs };
   }, member);
-  check(Math.abs(r.bracer - 4.5) < 1e-6 && r.ghost && Math.abs(r.ghost[1]) < 1, JSON.stringify(r));
+  const ghostPlanned = !!(r.plan && r.plan.slots.Ghost);
+  check(Math.abs(r.bracer - 4.5) < 1e-6 && r.ghost && (ghostPlanned ? r.ghost[1] > 0.3 : Math.abs(r.ghost[1]) < 1), JSON.stringify({ ...r, stubs: undefined }));
 });
 
 // Our side as in the logs: held items from the game's ITEM_POOL, relics from its PASSIVE_ITEM_POOL.
@@ -168,6 +169,23 @@ test("Full-team catch with items and relics: a swap is measured, the carry is ne
     return { swaps, carry: __t.isCarryAt(0), ctx: __t.catchMeasureContext()?.list.map(c => [c.name, c.add]) };
   }, [member, team6, relics]);
   check(r.carry && r.swaps.every(v => v != null) && r.ctx && r.ctx.length >= 1, JSON.stringify(r));
+});
+
+test("Build plan: chosen on real fights vs the region's bosses, catches of a planned type get credit, others not", async (page, check) => {
+  await setup(page, { mapIdx: 1 });
+  const r = await page.evaluate(member => {
+    const mk = eval(member);
+    const t = mk(642, 24); t._isStarter = true; state.team = [t, mk(403, 18)]; state.passives = [];
+    const plan = __t.buildPlan();
+    if (!plan) return { plan };
+    const want = Object.keys(plan.slots)[0];
+    const other = ["Fire", "Water", "Grass", "Ice", "Dragon", "Fairy", "Psychic", "Ghost", "Dark", "Rock", "Ground", "Steel"].find(x => !plan.slots[x]);
+    const yes = __t.buildCatchBonus({ id: 1, name: "x", level: 18, types: [want] });
+    const no = __t.buildCatchBonus({ id: 1, name: "y", level: 18, types: [other] });
+    return { label: plan.label, value: plan.value, slots: plan.slots, want, other, yes, no, team: __t.planTeam(plan.slots).map(m => m.name) };
+  }, member);
+  const slots = r.slots ? Object.values(r.slots).reduce((a, b) => a + b, 0) : 0;
+  check(r.label && r.value > 0.15 && slots >= 1 && slots <= 5 && r.yes > 0 && r.no === 0 && r.team.length >= 2, JSON.stringify(r));
 });
 
 run({ realEngine: file });

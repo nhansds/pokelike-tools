@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = "0.5.36";
+  const VERSION = "0.5.37";
   const OPTIONS = {
     tickMs: 500,
     stuckMs: 25000,
@@ -2125,29 +2125,38 @@
     if (!isTower() || !gameSimReady()) return null;
     const g = nextGym(), foes = g && g.team && g.team.length ? g.team : null;
     if (!foes || !foes.every(f => f.baseStats)) return null;
-    const ck = JSON.stringify([foes.map(f => [f.speciesId, f.level]), (state.team || []).map(m => m && [m.speciesId, m.level, m.heldItem?.id]), (state.passives || []).map(p => p.id)]);
+    // Relics are measured on the team the bot is building (the build plan), not only the one it has now.
+    let plan = null;
+    try { plan = buildPlan(); } catch (_) { plan = null; }
+    const ck = JSON.stringify([foes.map(f => [f.speciesId, f.level]), (state.team || []).map(m => m && [m.speciesId, m.level, m.heldItem?.id]), (state.passives || []).map(p => p.id), plan ? plan.label : null]);
     if (relicMeasureCtx && relicMeasureCtx.ck === ck) return relicMeasureCtx;
-    const order = bestOrder(foes, true)?.order;
-    if (!order) return null;
-    const pool = typeof PASSIVE_ITEM_POOL !== "undefined" ? PASSIVE_ITEM_POOL : [];
-    const mine = state.passives || [];
-    const tr = g.trainer || foes.trainer;
-    const runOn = fs => (list, tierAdd) => { const x = gameSim(fs, true, order, tr, { passives: list, tierAdd }); return x ? keyOfSim(x) : null; };
-    const shareOf = fs => gameSim(fs, true, order, tr, { passives: mine })?.wonShare;
-    // A fight we win (or lose) every time shows nothing a relic does: play the boss some levels up (or down)
-    // until it is a contest, so easy bosses (Koga at 4-1-1) still give a measurement.
-    const bossAt = st => { if (!st) return foes; const f2 = foes.map(f => shiftLevel(f, st)); f2.trainer = foes.trainer; return f2; };
-    const pick = contestStep(st => shareOf(bossAt(st)), up => (up ? CONTEST_UP : CONTEST_DOWN));
-    const stress = pick ? pick.st : 0, fs = bossAt(stress);
-    const run = runOn(fs);
-    const base = run(mine);
-    // Bracer's gain: added if we don't have it, or what removing ours costs.
-    const pb = pool.find(x => x.id === "power_bracer") || { id: "power_bracer" };
-    const hasPb = mine.some(x => x.id === "power_bracer");
-    const pbOther = hasPb ? run(mine.filter(x => x.id !== "power_bracer")) : run([...mine, pb]);
-    if (base == null || pbOther == null) return null;
-    const pbGain = hasPb ? base - pbOther : pbOther - base;
-    relicMeasureCtx = { ck, foes: fs, order, base, pbGain, run, stress, cache: new Map(), tiers: new Map(), boss: g.name };
+    const measureOn = team => {
+      const order = team ? team.map((_, i) => i) : bestOrder(foes, true)?.order;
+      if (!order) return null;
+      const pool = typeof PASSIVE_ITEM_POOL !== "undefined" ? PASSIVE_ITEM_POOL : [];
+      const mine = state.passives || [];
+      const tr = g.trainer || foes.trainer;
+      const runOn = fs => (list, tierAdd) => { const x = gameSim(fs, true, order, tr, { passives: list, tierAdd, team: team || undefined }); return x ? keyOfSim(x) : null; };
+      const shareOf = fs => gameSim(fs, true, order, tr, { passives: mine, team: team || undefined })?.wonShare;
+      // A fight we win (or lose) every time shows nothing a relic does: play the boss some levels up (or down)
+      // until it is a contest, so easy bosses (Koga at 4-1-1) still give a measurement.
+      const bossAt = st => { if (!st) return foes; const f2 = foes.map(f => shiftLevel(f, st)); f2.trainer = foes.trainer; return f2; };
+      const pick = contestStep(st => shareOf(bossAt(st)), up => (up ? CONTEST_UP : CONTEST_DOWN));
+      const stress = pick ? pick.st : 0, fs = bossAt(stress);
+      const run = runOn(fs);
+      const base = run(mine);
+      // Bracer's gain: added if we don't have it, or what removing ours costs.
+      const pb = pool.find(x => x.id === "power_bracer") || { id: "power_bracer" };
+      const hasPb = mine.some(x => x.id === "power_bracer");
+      const pbOther = hasPb ? run(mine.filter(x => x.id !== "power_bracer")) : run([...mine, pb]);
+      if (base == null || pbOther == null) return null;
+      const pbGain = hasPb ? base - pbOther : pbOther - base;
+      return { ck, foes: fs, order, base, pbGain, run, stress, cache: new Map(), tiers: new Map(), boss: g.name, plan: team ? plan.label : null };
+    };
+    // On the planned team first; if Power Bracer shows no clear gain there (no scale), on the team we have.
+    let ctx = plan ? measureOn(planTeam(plan.slots)) : null;
+    if (!ctx || !(ctx.pbGain > 0.05)) ctx = measureOn(null) || ctx;
+    relicMeasureCtx = ctx;
     return relicMeasureCtx;
   }
   // Measured worth of relic r for this team on the next boss, in hand-value units (null if it can't be measured).
@@ -2248,7 +2257,7 @@
     const order = bestOrder(foes0, true)?.order;
     if (!order || order.length !== team.length) return null;
     const tr = g.trainer || foes0.trainer, mine = state.passives || [];
-    const sim = (t, foes, list) => gameSim(foes, true, t.order || order, tr, { team: t.team || t, passives: list || mine });
+    const sim = (t, foes, list, extra) => gameSim(foes, true, t.order || order, tr, { team: t.team || t, passives: list || mine, ...(extra || {}) });
     // Lost now: our team (and the card) some levels up. Won every time: the boss some levels up.
     const bossAt = st => { if (!st) return foes0; const f2 = foes0.map(f => shiftLevel(f, st)); f2.trainer = foes0.trainer; return f2; };
     const at = st => st >= 0 ? sim(team, bossAt(st)) : sim(team.map(m => shiftLevel(m, -st)), foes0);
@@ -2265,7 +2274,7 @@
     if (!other) return null;
     const pbGain = hasPb ? b0 - keyOfSim(other) : keyOfSim(other) - b0;
     if (!(pbGain > 0.05)) return null;
-    return { name: g.name, foes, add, order, ours, base: b0, pbGain, run: t => { const x = sim(t, foes); return x ? keyOfSim(x) : null; }, cache: new Map() };
+    return { name: g.name, foes, add, order, ours, base: b0, pbGain, run: (t, extra) => { const x = sim(t, foes, null, extra); return x ? keyOfSim(x) : null; }, cache: new Map() };
   }
   function catchMeasureContext() {
     if (!isTower() || !gameSimReady()) return null;
@@ -2307,14 +2316,169 @@
     }
     return w > 0 ? v / w : null;
   }
+  // ---- Build planner (tower) ----
+  // A tower run is won by the carry plus the right passives: the teammates are there to switch passives on
+  // (passive level = members of that type / 2, rounded down; the carry counts). Which passives depends on the carry
+  // and the bosses: on the real engine the same Thundurus went from 0% to 100% against one boss by build alone.
+  // Catches one at a time can't see that: the first Pokemon of a type adds nothing until the second comes.
+  // So the bot picks a build to aim for and judges catches, swaps and relics by it:
+  //   1. Every passive at level 1 and 2 on our current team (one more level each, like passiveMeasured) against
+  //      the next boss and the region's last boss (the catch measuring fights, played as contests).
+  //   2. The best combinations of those that fit in the 5 teammate slots (a passive the carry's type shares needs
+  //      one teammate less) are played with real bodies: our teammates that fit first, then a stand-in Pokemon of
+  //      that type at our teammates' level (single-typed, ordinary stats).
+  //   3. The best one is the plan, re-made when the team, relics, carry or bosses change.
+  // Plan value = its gain over our team now, in Power Bracer units. Each missing slot of the plan carries an equal
+  // share of that gain: catches that fill one get it, members that hold one keep it.
+  let buildPlanCache = null;
+  const standInCache = {};
+  function standIn(type) {
+    if (type in standInCache) return standInCache[type];
+    let best = null;
+    try {
+      const all = Object.values(window.__POKEDEX__ || {}).filter(d => d && d.baseStats && Array.isArray(d.types) && d.types.includes(type));
+      const bst = d => Object.values(d.baseStats).reduce((a, b) => a + (Number(b) || 0), 0);
+      const pool = all.filter(d => d.types.length === 1).length ? all.filter(d => d.types.length === 1) : all;
+      for (const d of pool) { const v = Math.abs(bst(d) - 450); if (!best || v < best.v) best = { d, v }; }
+    } catch (_) {}
+    const d = best ? best.d : null;
+    return (standInCache[type] = d ? { id: d.id ?? d.speciesId, name: d.name, types: [type] } : null);
+  }
+  const planCarry = () => towerCarry();
+  const mates = () => (state.team || []).filter(m => m && m !== planCarry());
+  // Teammate slots a passive level costs: two members per level, the carry's own type counts once.
+  const slotCost = (type, level) => Math.max(0, 2 * level - ((planCarry()?.types || []).includes(type) ? 1 : 0));
+  // The team for a plan ({type: slots}) at teammate level lvl: our teammates that fit first, then stand-ins;
+  // free slots keep our other teammates.
+  function planTeam(slots, lvlAdd = 0) {
+    const carry = planCarry();
+    if (!carry) return null;
+    const pool = mates().slice(), out = [], used = new Set();
+    const mateLv = pool.length ? Math.round(pool.reduce((a, m) => a + (m.level || 1), 0) / pool.length) : Math.max(1, (carry.level || 1) - 8);
+    for (const [t, k] of Object.entries(slots)) {
+      for (let i = 0; i < k; i++) {
+        const m = pool.find(x => !used.has(x) && (x.types || []).includes(t));
+        if (m) { used.add(m); out.push(m); continue; }
+        const st = standIn(t);
+        const c = st ? catchCandidate({ id: st.id, name: st.name, level: mateLv, types: st.types }, mateLv) : null;
+        if (c) { c.types = [t]; out.push(c); }
+      }
+    }
+    for (const m of pool) if (out.length < 5 && !used.has(m)) { used.add(m); out.push(m); }
+    const team = [carry, ...out.slice(0, 5)];
+    return lvlAdd ? team.map(m => shiftLevel(m, lvlAdd)) : team;
+  }
+  function buildPlan() {
+    if (!isTower() || !gameSimReady() || !planCarry()) return null;
+    const ck = JSON.stringify([towerMapIndex(), towerBosses().map(g => g.name), planCarry().speciesId, (state.team || []).map(m => m && m.speciesId), (state.passives || []).map(p => p.id)]);
+    if (buildPlanCache && buildPlanCache.ck === ck) return buildPlanCache.plan;
+    buildPlanCache = { ck, plan: null };
+    const ctx = catchMeasureContext();
+    if (!ctx || !ctx.list.length) return null;
+    const types = Object.keys(typeof TRAIT_DESCRIPTIONS !== "undefined" ? TRAIT_DESCRIPTIONS : TRAIT_W).filter(t => t !== "Bug");
+    // 1. Each passive at level 1 and 2 on our team (Bracer units, weighted over the bosses).
+    const tiersNow = (() => { try { return computeTraitTiers(state.team.filter(Boolean), 0, state.passives || []) || {}; } catch (_) { return {}; } })();
+    const one = {};
+    for (const t of types) {
+      one[t] = [0, 0, 0];
+      for (const L of [1, 2]) {
+        const add = L - (tiersNow[t] || 0);
+        if (add <= 0) { one[t][L] = one[t][L - 1]; continue; }
+        let v = 0, w = 0;
+        for (const c of ctx.list) { const x = c.run({ team: c.ours, order: c.order }, { tierAdd: { [t]: add } }); if (x != null) { v += c.w * (x - c.base) / c.pbGain; w += c.w; } }
+        one[t][L] = w ? v / w : 0;
+      }
+    }
+    // 2. Combinations of the 6 best passives within 5 slots, ranked by the summed estimate; the top ones played.
+    const top = types.slice().sort((a, b) => Math.max(one[b][1], one[b][2]) - Math.max(one[a][1], one[a][2])).slice(0, 6);
+    const combos = [];
+    const walk = (i, slots, left, est) => {
+      if (i === top.length) { if (Object.keys(slots).length) combos.push({ slots: { ...slots }, est }); return; }
+      const t = top[i];
+      walk(i + 1, slots, left, est);
+      for (const L of [1, 2, 3]) {
+        const cost = slotCost(t, L);
+        if (cost > left || cost === 0 && L > 1) break;
+        const gain = L <= 2 ? one[t][L] : one[t][2] * 1.3;
+        if (gain <= 0.05) continue;
+        walk(i + 1, cost ? { ...slots, [t]: cost } : slots, left - cost, est + gain);
+      }
+    };
+    walk(0, {}, 5, 0);
+    combos.sort((a, b) => b.est - a.est);
+    const playOn = slots => {
+      let v = 0, w = 0;
+      for (const c of ctx.list) {
+        const team = planTeam(slots, c.add);
+        if (!team) return null;
+        const x = c.run({ team, order: team.map((_, i) => i) });
+        if (x != null) { v += c.w * (x - c.base) / c.pbGain; w += c.w; }
+      }
+      return w ? v / w : null;
+    };
+    const tried = [];
+    for (const cb of combos.slice(0, 8)) { const v = playOn(cb.slots); if (v != null) tried.push({ ...cb, v }); }
+    tried.sort((a, b) => b.v - a.v);
+    const best = tried[0];
+    if (!best || best.v <= 0.15) return null; // nothing clearly better than the team we have
+    const levels = {};
+    for (const [t, k] of Object.entries(best.slots)) levels[t] = Math.floor((k + ((planCarry()?.types || []).includes(t) ? 1 : 0)) / 2);
+    const plan = { slots: best.slots, levels, value: best.v, alts: tried.slice(1, 4), vs: ctx.list.map(c => c.name),
+      label: Object.entries(levels).map(([t, L]) => `${t} ${L}`).join(" + ") };
+    buildPlanCache.plan = plan;
+    console.log(`[Pokelike Bot] build plan for ${planCarry().name}: ${plan.label} (teammate slots ${Object.entries(plan.slots).map(([t, k]) => `${k} ${t}`).join(", ")}; +${plan.value.toFixed(2)} Power Bracers vs ${plan.vs.join(" and ")} over the team now) | others: ${plan.alts.map(a => `${Object.entries(a.slots).map(([t, k]) => `${k} ${t}`).join("+")} ${a.v.toFixed(2)}`).join(", ")}`);
+    logDecision("build", [{ n: plan.label, v: plan.value }, ...plan.alts.map(a => ({ n: Object.entries(a.slots).map(([t, k]) => `${k}x${t}`).join("+"), v: a.v }))], plan.label, { carry: planCarry().name });
+    return plan;
+  }
+  // Planned slots still open, given the teammates (without the one at index `without`, if any).
+  function planMissing(plan, without = null) {
+    const left = mates().filter(m => state.team.indexOf(m) !== without);
+    const used = new Set(), miss = {};
+    for (const [t, k] of Object.entries(plan.slots)) {
+      let have = 0;
+      for (const m of left) if (have < k && !used.has(m) && (m.types || []).includes(t)) { used.add(m); have++; }
+      if (k - have > 0) miss[t] = k - have;
+    }
+    return miss;
+  }
+  // Catch points for each open slot: the plan's gain shared over the slots still missing (at most 2).
+  function planSlotValue(plan) {
+    const n = Object.values(planMissing(plan)).reduce((a, b) => a + b, 0);
+    return n ? Math.min(2, CATCH_PB_POINTS * plan.value / n) : 0;
+  }
+  // What catching card does for the plan: + a slot's share for each open planned type it brings, - the same if
+  // the member it replaces held a planned slot that then opens.
+  function buildCatchBonus(card, replace = null) {
+    let plan = null;
+    try { plan = buildPlan(); } catch (_) { plan = null; }
+    if (!plan || !card) return 0;
+    const per = planSlotValue(plan) || Math.min(2, CATCH_PB_POINTS * plan.value / 5);
+    const before = planMissing(plan), after = replace == null ? before : planMissing(plan, replace);
+    let v = 0;
+    for (const t of new Set(card.types || [])) if ((after[t] || 0) > 0) v += per;
+    for (const t of Object.keys(after)) v -= per * Math.max(0, (after[t] || 0) - (before[t] || 0));
+    return v;
+  }
+  // Keep value of member i for the plan: a planned slot it holds (only it) is worth a slot's share.
+  function buildKeepBonus(i) {
+    let plan = null;
+    try { plan = buildPlan(); } catch (_) { plan = null; }
+    if (!plan || !state.team?.[i] || isCarryAt(i)) return 0;
+    const before = planMissing(plan), after = planMissing(plan, i);
+    let n = 0;
+    for (const t of Object.keys(after)) n += Math.max(0, (after[t] || 0) - (before[t] || 0));
+    return n * (planSlotValue(plan) || Math.min(2, CATCH_PB_POINTS * plan.value / 5));
+  }
   // Catch value for picking: half the hand score's fight part, half the measurement, plus what isn't about
   // fights (Pokedex, shiny collecting).
   function catchPickValue(hand, card, replace = null) {
     let m = null;
     try { m = catchMeasured(card, replace); } catch (_) { m = null; }
-    if (m == null) return { v: hand, hand, m: null };
+    let build = 0;
+    try { build = buildCatchBonus(card, replace); } catch (_) { build = 0; }
+    if (m == null) return { v: hand + build, hand, m: null, build };
     const extra = (card.shiny ? shinyBonus() : 0) + (card.newDex ? dexBonus() : 0);
-    return { v: 0.5 * (hand - extra) + 0.5 * m + extra, hand, m };
+    return { v: 0.5 * (hand - extra) + 0.5 * m + extra + build, hand, m, build };
   }
   // Relic value for picking: hand value blended with the measurement when there is one.
   function relicPickValue(r) {
@@ -2496,7 +2660,7 @@
       const n = counts[t] || 0, w = traitW(t);
       v += n > 0 && n % 2 === 0 ? 0.8 * w + 0.3 * relicsWaitingOn(t) : 0.15 * w;
     }
-    return v + shiny;
+    return v + shiny + buildKeepBonus(i);
   }
   // Once the run has a good carry, the rest of the team doesn't have to be the strongest possible, so keep the
   // shinies we have: a shiny member is only replaced (catch or Wonder Trade) by a clearly better offer.
@@ -3246,7 +3410,7 @@
         return { el, r, name: r?.name || norm(el.querySelector(".item-name").innerText), v: pv.v, hand: pv.hand, m: pv.m };
       });
       const tag = c => `${c.name} ${c.v.toFixed(2)}${c.m != null ? ` (hand ${c.hand.toFixed(1)}, fight ${c.m.toFixed(1)})` : ""}`;
-      if (relicMeasureCtx && cards.some(c => c.m != null)) console.log(`[Pokelike Bot] relics measured with the game's engine vs ${relicMeasureCtx.boss || "the next boss"}${relicMeasureCtx.stress ? ` played ${relicMeasureCtx.stress > 0 ? "+" : ""}${relicMeasureCtx.stress} levels (a contest shows more)` : ""} (Power Bracer = 4.5)`);
+      if (relicMeasureCtx && cards.some(c => c.m != null)) console.log(`[Pokelike Bot] relics measured with the game's engine vs ${relicMeasureCtx.boss || "the next boss"}${relicMeasureCtx.stress ? ` played ${relicMeasureCtx.stress > 0 ? "+" : ""}${relicMeasureCtx.stress} levels (a contest shows more)` : ""}${relicMeasureCtx.plan ? `, on the planned team (${relicMeasureCtx.plan})` : ""} (Power Bracer = 4.5)`);
       if (!cards.length) return skip ? null : "relic: loading";
       const owned = new Set((state.passives || []).map(p => p.id));
       const mine = cards.filter(c => c.r?.id && owned.has(c.r.id));
@@ -3842,6 +4006,13 @@
       },
       // Passive weights: hand-set (x carry fit) vs measured with the game's engine on the next boss, and what is used.
       // Next boss win chance on the game's engine with our team N levels higher (what route planning uses).
+      // The build the bot is aiming for: passives, teammate slots, and what it adds (Power Bracer units).
+      buildPlan() {
+        const p = buildPlan();
+        if (!p) { console.log("[Pokelike Bot] no build plan (not in the tower, the engine can't be used, or nothing beats the team now)"); return null; }
+        console.log(`[Pokelike Bot] build plan: ${p.label} | slots ${JSON.stringify(p.slots)} | +${p.value.toFixed(2)} Bracers vs ${p.vs.join(" and ")} | open: ${JSON.stringify(planMissing(p))}`);
+        return p;
+      },
       bossCurve() {
         const pts = engineBossCurve();
         if (!pts) { console.log("[Pokelike Bot] no engine curve (not in the tower, or the engine can't be used)"); return null; }

@@ -57,6 +57,11 @@ and starts the next run by itself after a win or a loss.
   replace (never the carry). It is played in the form it will have at that level and with its line's permanent
   stat buffs. The gain counts in Power Bracer units (Bracer = 0.6 catch points, tuned on real fights) and is blended half and half
   with the hand score. Measured catches are marked `~` in the log.
+- **Build plan (tower):** the bot picks the passives to build around the carry by playing them on the game's
+  engine: every passive type at level 1 and 2 against the next boss and the region's last boss, then the best
+  combinations of up to five teammate slots, played with stand-in teammates. Catches of a planned type get a
+  share of the plan's gain, members holding a planned slot are kept, and relics are measured on the planned
+  team (so Flame Plate counts when the plan has Fire). See it with `buildPlan()`.
 - **Levels (tower):** route planning plays the next boss on the game's engine with the team 0-24 levels higher, so
   a path's trainer and battle levels count by what they really do against that boss. When the boss is lost at
   today's levels, catch nodes count much less. Relics and passives are measured against a fight that is a
@@ -129,6 +134,7 @@ On pokelike.xyz, `__pokelikeBot.<command>()`:
 | `towerLearned()`, `resetTowerLearn()` | What tower mode learned; forget it. |
 | `towerSnapshot()` | The tower run in progress (carry, passives, relics, team). |
 | `relicGaps()` | Tower relics the bot has no score for yet. |
+| `buildPlan()` | The passive build for the carry, chosen on the game's engine, with the runners-up. |
 | `bossCurve()` | Next boss win chance on the game's engine at +0..24 levels (used by route planning). |
 | `passiveWeights()` | Passive weights: hand-set, measured on the game's engine, learned, and used. |
 | `starters()` | Ranks your tower starters as carries (open the tower starter screen first). |
