@@ -9,7 +9,8 @@ Run everything with `node tests/run-all.js`.
 - `engine.test.js`: the bot's engine-based decisions (fight odds, the level curve, catch and relic measurement) on the
   game's **real** battle engine. It needs a dump of the game's battle code, made in the game with
   `__pokelikeBot.dumpBattleCode()`: put the file in `tests/.engine/` (git-ignored: it is the game's code, never
-  committed) or set `POKELIKE_ENGINE=/path/to/file.js`. Without it the file is skipped. `real-engine.js` loads the
+  committed here), in a private clone next to this repo (`../pokelike-engine/`, a private GitHub repository for
+  the dumps), or set `POKELIKE_ENGINE=/path/to/file.js`. Without it the file is skipped. `real-engine.js` loads the
   dump into the test page: a seeded random generator stands in for the game's, and the few helpers missing from
   the dump (text, rare effects, other run modes) are switched off when the engine first asks for them.
 

@@ -10,13 +10,20 @@
 const fs = require("fs");
 const path = require("path");
 
-function enginePath() {
+// Where the dump is: POKELIKE_ENGINE, tests/.engine/ (ignored by git), or a private clone next to this repo
+// (../pokelike-engine). kind "battle" or "game" picks pokelike-<kind>-code-*.js when there are both; the game
+// dump also holds the whole battle code, so it is used for battles when it is the newer one.
+function enginePath(kind = "battle") {
   const env = process.env.POKELIKE_ENGINE;
   if (env && fs.existsSync(env)) return env;
-  const dir = path.join(__dirname, ".engine");
-  if (!fs.existsSync(dir)) return null;
-  const f = fs.readdirSync(dir).filter(n => n.endsWith(".js")).sort().pop();
-  return f ? path.join(dir, f) : null;
+  const files = [];
+  for (const dir of [path.join(__dirname, ".engine"), path.join(__dirname, "..", "..", "pokelike-engine")]) {
+    if (!fs.existsSync(dir)) continue;
+    for (const n of fs.readdirSync(dir)) if (n.endsWith(".js") && /code/.test(n)) files.push(path.join(dir, n));
+  }
+  const want = files.filter(f => kind === "game" ? /-game-code/.test(f) : true);
+  const byDate = f => (path.basename(f).match(/\d{4}-\d{2}-\d{2}/) || [""])[0] + (/-game-code/.test(f) ? "1" : "0");
+  return want.sort((a, b) => byDate(a).localeCompare(byDate(b))).pop() || null;
 }
 
 // Script text for the page: the chunks as strings, evaluated one by one.
