@@ -119,6 +119,7 @@ Set in the game tab's console, e.g. `localStorage.setItem("pokelikeBotRegion", "
 | `pokelikeBotLearning` | on | `0`: fixed rules, no learned decisions. |
 | `pokelikeBotReroll` | on | `0`: never reroll the first story map. |
 | `pokelikeBotSimRuns` | `12` | Fights per estimate when the bot plays a fight on the game's engine (4-200). More is steadier and slower. |
+| `pokelikeBotBuildPlan` | (on) | `"0"` turns the build planner off: no plan for catches, relics measured on the team you have. |
 | `pokelikeBotDexBonus` | `0.8` | Extra catch value for a species you have never caught (fills the Pokédex). `0` turns it off; higher favours new species more.  Tower: only on stages already cleared. |
 
 `pokelikeBotMode` (`story`/`tower`) is set by the bot itself from the last run it saw.
