@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pokelike type chart</title>
+<meta name="claude:search" content="An 18 by 18 type effectiveness chart for the browser game Pokelike, read from the game's own battle code. Rows are the attacking move's type, columns the defender's type; cells show 2x, half or 0 damage. A calculator below picks one or two defender types and lists every attack type by its multiplier.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE everyday reference for a player, dense and exact
+   IDEA the printed type chart from a game guide, cells you read across and down
+   PICTURE the full 18x18 grid, coloured type chips on both edges, the 0x cells as dark holes
+   COLOUR white ground, ink #121417, super effective #1f9d55, resisted #e9a23b pale, no effect #121417; type chips in the types' own colours
+   TYPE Figtree 800 for titles and chips, Figtree for text
+   LAYOUT title and the finding across the top, the grid full width beneath, calculator and notes in two columns under it; one column on a phone */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#111317);--ink:light-dark(#121417,#eceef2);--mute:light-dark(#5d636d,#a3a9b3);--line:light-dark(#e3e5ea,#2a2e36);--panel:light-dark(#f5f6f8,#1a1d23);--se:light-dark(#1f9d55,#2fbf6c);--nve:light-dark(#f6dcb1,#5b4320);--nveink:light-dark(#7a4a06,#f3c983);--zero:light-dark(#121417,#000);--hi:light-dark(#fff4c2,#3a3418)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Figtree,system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(24px,4vw,56px) max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+h1{font-weight:800;font-size:clamp(32px,5vw,48px);line-height:1.05;letter-spacing:-.02em;margin:0 0 12px;text-wrap:balance}
+h2{font-weight:800;font-size:24px;line-height:1.15;margin:0 0 10px}
+.lead{max-width:70ch;margin:0 0 6px}
+.src{color:var(--mute);font-size:14px;margin:0}
+.key{display:flex;flex-wrap:wrap;gap:8px 18px;margin:18px 0 12px;font-size:14px;align-items:center}
+.key span{display:inline-flex;align-items:center;gap:6px}
+.sw{width:26px;height:22px;border-radius:4px;display:inline-grid;place-items:center;font-weight:800;font-size:12px}
+.scroll{overflow-x:auto;border:1px solid var(--line);border-radius:10px}
+table.grid{border-collapse:collapse;font-size:13px;margin:0 auto}
+.grid th,.grid td{padding:0;text-align:center}
+.grid td{width:38px;height:32px;border:1px solid var(--line);font-weight:800;font-variant-numeric:tabular-nums;cursor:pointer}
+.grid td.v2{background:var(--se);color:#fff}
+.grid td.vh{background:var(--nve);color:var(--nveink)}
+.grid td.v0{background:var(--zero);color:#fff}
+.grid td.on,.grid td.v1.on{outline:2px solid var(--ink);outline-offset:-2px}
+.grid td.v1.hl{background:var(--hi)}
+.grid td.hl{filter:saturate(1.15)}
+.grid .rowh{padding:2px 6px 2px 4px;position:sticky;left:0;background:var(--bg);z-index:1;text-align:right}
+.grid thead th{height:92px;vertical-align:bottom;padding-bottom:4px}
+.grid thead .vt{writing-mode:vertical-rl;transform:rotate(180deg)}
+.corner{font-size:12px;color:var(--mute);text-align:left!important;padding:4px 8px!important;line-height:1.3;font-weight:600;position:sticky;left:0;background:var(--bg);z-index:2}
+.chip{display:inline-block;color:#fff;font-weight:800;font-size:12px;border-radius:5px;padding:3px 7px;white-space:nowrap;text-shadow:0 1px 0 rgba(0,0,0,.25)}
+.grid thead .chip{padding:7px 3px}
+.readout{min-height:1.6em;margin:10px 2px 0;font-size:15px}
+.cols{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:clamp(20px,4vw,48px)}
+.panel{background:var(--panel);border-radius:12px;padding:20px}
+.pick{display:flex;flex-wrap:wrap;gap:10px;align-items:end;margin-bottom:14px}
+label{font-size:14px;font-weight:600;display:grid;gap:4px}
+select{font:inherit;font-size:16px;min-height:44px;padding:6px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);min-width:9em}
+select:focus-visible,button:focus-visible{outline:2px solid var(--se);outline-offset:2px}
+.presets{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px}
+button{font:inherit;font-size:14px;font-weight:600;min-height:44px;padding:6px 12px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}
+button:hover{border-color:var(--ink)}
+.res{display:grid;gap:10px}
+.res .row{display:grid;grid-template-columns:4.2em minmax(0,1fr);gap:10px;align-items:start}
+.res .m{font-weight:800;font-size:20px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.res .chips{display:flex;flex-wrap:wrap;gap:6px}
+.res .none{color:var(--mute);font-size:14px;padding-top:4px}
+.notes ul{margin:0;padding-left:1.1em}
+.notes li{margin-bottom:10px}
+.zeros{display:grid;grid-template-columns:repeat(auto-fit,minmax(13em,1fr));gap:8px;margin:0 0 28px;padding:0;list-style:none}
+.zeros li{display:flex;align-items:center;gap:6px;font-size:14px;margin:0}
+@media(max-width:760px){.cols{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){.grid td{width:30px;height:28px;font-size:12px}.grid thead th{height:80px}}
+</style></head><body>
+<section class="band"><div class="wrap">
+<h1>Pokelike type chart</h1>
+<p class="lead">Read across from the attacking move's type, down to the defender's type. Every matchup is ×2, ×1, ×½ or 0, and against two types the two numbers multiply (×4 down to ×¼). In the game's battle code, eight matchups do no damage at all.</p>
+<p class="src">Taken from the game's <code>TYPE_CHART</code> and <code>getTypeEffectiveness</code> (battle code dumped 10 Dec 2026). Click a cell to read it out.</p>
+<div class="key"><span><i class="sw" style="background:var(--se);color:#fff">2</i>super effective ×2</span><span><i class="sw" style="background:var(--nve);color:var(--nveink)">½</i>not very effective ×½</span><span><i class="sw" style="background:var(--zero);color:#fff">0</i>no damage</span><span><i class="sw" style="border:1px solid var(--line)"></i>×1</span></div>
+<div class="scroll"><table class="grid" id="grid"></table></div>
+<p class="readout" id="readout" aria-live="polite">Electric against Ground: 0, no damage. This is why Thundurus can't touch Geodude, Onix or Quagsire.</p>
+</div></section>
+<section class="band" style="padding-top:0"><div class="wrap cols">
+<div class="panel">
+<h2>What hits this defender?</h2>
+<div class="pick"><label for="d1">First type<select id="d1"></select></label><label for="d2">Second type<select id="d2"></select></label></div>
+<div class="presets" id="presets"></div>
+<div class="res" id="res"></div>
+</div>
+<div class="notes">
+<h2>The eight no-damage matchups</h2>
+<ul class="zeros" id="zeros"></ul>
+<h2>What this means in the Tower</h2>
+<ul>
+<li>A Pokémon has one move, chosen from its own types and stats, not per target. Thundurus always uses Wildbolt Storm (Electric), so a boss with a Ground type in front stops it cold, at any level.</li>
+<li>On the game's engine, Thundurus alone loses every fight against Roark (Geodude, Onix) and Crasher Wake (Quagsire), even 40 levels up.</li>
+<li>One teammate who can hit Ground fixes it: with Floatzel (Water) at the same level, Roark goes from 0% to 100%.</li>
+<li>Ring Target (all moves neutral) is in the code but retired, and the type-changing TMs belong to the TM Overdrive challenge. In the Tower a 0 stays 0, except for the Smack Down ability, which lets Ground moves hit Flying types.</li>
+</ul>
+</div>
+</div></section>
+<script>
+{
+const T=["Normal","Fire","Water","Electric","Grass","Ice","Fighting","Poison","Ground","Flying","Psychic","Bug","Rock","Ghost","Dragon","Dark","Steel","Fairy"];
+const C=[[1,1,1,1,1,1,1,1,1,1,1,1,0.5,0,1,1,0.5,1],[1,0.5,0.5,1,2,2,1,1,1,1,1,2,0.5,1,0.5,1,2,1],[1,2,0.5,1,0.5,1,1,1,2,1,1,1,2,1,0.5,1,1,1],[1,1,2,0.5,0.5,1,1,1,0,2,1,1,1,1,0.5,1,1,1],[1,0.5,2,1,0.5,1,1,0.5,2,0.5,1,0.5,2,1,0.5,1,0.5,1],[1,0.5,0.5,1,2,0.5,1,1,2,2,1,1,1,1,2,1,0.5,1],[2,1,1,1,1,2,1,0.5,1,0.5,0.5,0.5,2,0,1,2,2,0.5],[1,1,1,1,2,1,1,0.5,0.5,1,1,1,0.5,0.5,1,1,0,2],[1,2,1,2,0.5,1,1,2,1,0,1,0.5,2,1,1,1,2,1],[1,1,1,0.5,2,1,2,1,1,1,1,2,0.5,1,1,1,0.5,1],[1,1,1,1,1,1,2,2,1,1,0.5,1,1,1,1,0,0.5,1],[1,0.5,1,1,2,1,0.5,0.5,1,0.5,2,1,1,0.5,1,2,0.5,0.5],[1,2,1,1,1,2,0.5,1,0.5,2,1,2,1,1,1,1,0.5,1],[0,1,1,1,1,1,1,1,1,1,2,1,1,2,1,0.5,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,2,1,0.5,0],[1,1,1,1,1,1,0.5,1,1,1,2,1,1,2,1,0.5,1,0.5],[1,0.5,0.5,0.5,1,2,1,1,1,1,1,1,2,1,1,1,0.5,2],[1,0.5,1,1,1,1,2,0.5,1,1,1,1,1,1,2,2,0.5,1]];
+const COL={Normal:"#9a9a78",Fire:"#e8622b",Water:"#4c7fe6",Electric:"#d9a800",Grass:"#5fae3a",Ice:"#5ab8b4",Fighting:"#b8302a",Poison:"#9340a0",Ground:"#c79a3c",Flying:"#8a78e0",Psychic:"#e84a78",Bug:"#93a317",Rock:"#a8902e",Ghost:"#6a5296",Dragon:"#6438ee",Dark:"#6b5446",Steel:"#8f8fae",Fairy:"#d873a0"};
+const chip=t=>`<span class="chip" style="background:${COL[t]}">${t}</span>`;
+const sym=v=>v===2?"2":v===.5?"½":v===0?"0":"";
+const cls=v=>v===2?"v2":v===.5?"vh":v===0?"v0":"v1";
+const word=v=>v===0?"0, no damage":v===4?"×4, double super effective":v===2?"×2, super effective":v===1?"×1, neutral":v===.5?"×½, not very effective":"×¼, doubly resisted";
+const grid=document.getElementById("grid"),out=document.getElementById("readout");
+grid.innerHTML=`<thead><tr><th class="corner">attack ↓<br>defender →</th>${T.map(t=>`<th><div class="vt">${chip(t)}</div></th>`).join("")}</tr></thead><tbody>${T.map((a,i)=>`<tr><th class="rowh">${chip(a)}</th>${T.map((d,j)=>`<td class="${cls(C[i][j])}" data-a="${i}" data-d="${j}" title="${a} vs ${d}">${sym(C[i][j])}</td>`).join("")}</tr>`).join("")}</tbody>`;
+const cells=[...grid.querySelectorAll("td")];
+const mark=(i,j)=>{for(const c of cells){const a=+c.dataset.a,d=+c.dataset.d;c.classList.toggle("on",a===i&&d===j);c.classList.toggle("hl",(a===i||d===j)&&!(a===i&&d===j))}};
+grid.addEventListener("click",e=>{const c=e.target.closest("td");if(!c)return;const i=+c.dataset.a,j=+c.dataset.d;mark(i,j);out.textContent=`${T[i]} against ${T[j]}: ${word(C[i][j])}.`});
+mark(3,8);
+const zs=[];T.forEach((a,i)=>T.forEach((d,j)=>{if(C[i][j]===0)zs.push(`<li>${chip(a)} → ${chip(d)}</li>`)}));
+document.getElementById("zeros").innerHTML=zs.join("");
+const d1=document.getElementById("d1"),d2=document.getElementById("d2"),res=document.getElementById("res");
+d1.innerHTML=T.map(t=>`<option>${t}</option>`).join("");
+d2.innerHTML=`<option value="">none</option>`+T.map(t=>`<option>${t}</option>`).join("");
+const P=[["Geodude, Onix","Rock","Ground"],["Quagsire","Water","Ground"],["Gyarados","Water","Flying"],["Thundurus","Electric","Flying"],["Steelix","Steel","Ground"],["Bastiodon","Rock","Steel"]];
+document.getElementById("presets").innerHTML=P.map((p,k)=>`<button type="button" data-k="${k}">${p[0]} (${p[1]}/${p[2]})</button>`).join("");
+document.getElementById("presets").addEventListener("click",e=>{const b=e.target.closest("button");if(!b)return;const p=P[+b.dataset.k];d1.value=p[1];d2.value=p[2];calc()});
+const calc=()=>{
+  const a=T.indexOf(d1.value),b=d2.value&&d2.value!==d1.value?T.indexOf(d2.value):-1;
+  try{localStorage.setItem("tc-def",JSON.stringify([d1.value,d2.value]))}catch(_){}
+  const g=new Map([[4,[]],[2,[]],[1,[]],[.5,[]],[.25,[]],[0,[]]]);
+  T.forEach((t,i)=>{const m=C[i][a]*(b<0?1:C[i][b]);g.get(m).push(t)});
+  const lab={4:"×4",2:"×2",1:"×1",.5:"×½",.25:"×¼",0:"0"};
+  res.innerHTML=[...g].filter(([m,l])=>l.length||m===0||m>=2).map(([m,l])=>`<div class="row"><span class="m">${lab[m]}</span><span class="chips">${l.length?l.map(chip).join(""):`<span class="none">none</span>`}</span></div>`).join("");
+};
+d1.addEventListener("change",calc);d2.addEventListener("change",calc);
+let saved=null;try{saved=JSON.parse(localStorage.getItem("tc-def")||"null")}catch(_){}
+if(Array.isArray(saved)&&T.includes(saved[0])){d1.value=saved[0];d2.value=saved[1]||""}else{d1.value="Rock";d2.value="Ground"}
+calc();
+}
+</script>
+</body></html>
