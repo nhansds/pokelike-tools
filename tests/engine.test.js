@@ -25,10 +25,18 @@ const setup = (page, extra = {}) => page.evaluate(extra => {
   add(469, "Yanmega", ["Bug", "Flying"], bs(86, 76, 86, 95, 116, 56));
   add(390, "Chimchar", ["Fire"], bs(44, 58, 44, 61, 58, 44));
   add(403, "Shinx", ["Electric"], bs(45, 65, 34, 45, 40, 34));
+  add(479, "Rotom", ["Electric", "Ghost"], bs(50, 50, 77, 91, 95, 77));
+  add(398, "Staraptor", ["Normal", "Flying"], bs(85, 120, 70, 100, 50, 60));
+  add(407, "Roserade", ["Grass", "Poison"], bs(60, 70, 65, 90, 125, 105));
+  add(419, "Floatzel", ["Water"], bs(85, 105, 55, 115, 85, 50));
+  add(475, "Gallade", ["Psychic", "Fighting"], bs(68, 125, 65, 80, 65, 115));
   state.isEndlessMode = true; state.currentMap = 2; state.badges = 0; state.passives = []; state.items = []; state.runBuffs = [];
   window.endlessState = { active: true, stageNumber: 4, regionNumber: 1, mapIndexInRegion: extra.mapIdx || 0, currentRegion: { trainers: [
     { archetype: { name: "Koga", type: "Poison" }, level: 7, moveTier: 2, fixedForms: true, speciesIds: [406, 451, 434, 453], levelOffsets: [0, 1, 2, 3] },
     { archetype: { name: "Aaron", type: "Bug" }, level: 22, moveTier: 2, fixedForms: true, speciesIds: [413, 413, 413, 414, 416, 469], levelOffsets: [0, 0, 0, 3, 4, 5] },
+    { archetype: { name: "Clemont", type: "Electric" }, level: 25, moveTier: 2, fixedForms: true, speciesIds: [479, 479, 479, 479, 479, 479], levelOffsets: [0, 0, 0, 0, 0, 5],
+      slotTypes: [["Electric", "Water"], ["Electric", "Fire"], ["Electric", "Grass"], ["Electric", "Flying"], ["Electric", "Ice"], null],
+      heldItems: extra.noBossItems ? null : ["metronome", "metronome", "metronome", "metronome", "metronome", null], traitBonus: extra.traitBonus || 0 },
   ] } };
   window.screenId = () => "map-screen";
 }, extra);
@@ -84,6 +92,82 @@ test("Relics on the real engine: Power Bracer is the 4.5 yardstick; a Ghost-only
     return { bracer: __t.relicMeasured(rel("power_bracer")), ghost: ghost ? [ghost.id, __t.relicMeasured(ghost)] : null, stubs: window.__engineStubs };
   }, member);
   check(Math.abs(r.bracer - 4.5) < 1e-6 && r.ghost && Math.abs(r.ghost[1]) < 1, JSON.stringify(r));
+});
+
+// Our side as in the logs: held items from the game's ITEM_POOL, relics from its PASSIVE_ITEM_POOL.
+const team6 = `(mk, lvl) => { const it = id => ({ ...ITEM_POOL.find(x => x.id === id) });
+  const t = mk(642, lvl + 2); t._isStarter = true; t.heldItem = it("scope_lens");
+  const r = mk(407, lvl); r.heldItem = it("miracle_seed"); const st = mk(398, lvl); st.heldItem = it("assault_vest");
+  return [t, r, st, mk(419, lvl), mk(475, lvl), mk(403, lvl)]; }`;
+const relics = `ids => ids.map(id => ({ ...PASSIVE_ITEM_POOL.find(x => x.id === id), enabled: true }))`;
+// Win share, with margin to tell two all-won (or all-lost) results apart.
+const score = `x => x ? x.wonShare * 10 + x.margin : null`;
+
+test("Boss held items count: Clemont's Metronomes make the fight harder", async (page, check) => {
+  const r = {};
+  for (const noBossItems of [false, true]) {
+    await setup(page, { mapIdx: 2, noBossItems });
+    r[noBossItems ? "plain" : "items"] = await page.evaluate(([member, team6, score]) => {
+      const mk = eval(member), sc = eval(score);
+      state.team = eval(team6)(mk, 25); state.passives = [];
+      const g = __t.nextGym();
+      return { s: sc(__t.gameSim(g.team, true, [0, 1, 2, 3, 4, 5], g.trainer)), held: g.team.map(f => f.heldItem?.id || "-").join(",") };
+    }, [member, team6, score]);
+  }
+  check(r.items.held.startsWith("metronome") && r.plain.held.startsWith("-") && r.items.s < r.plain.s, JSON.stringify(r));
+});
+
+test("Boss passives count: Clemont gets Electric from six Rotoms, and a trait bonus makes him harder", async (page, check) => {
+  const r = {};
+  for (const traitBonus of [0, 2]) {
+    await setup(page, { mapIdx: 2, traitBonus });
+    r["b" + traitBonus] = await page.evaluate(([member, team6, score]) => {
+      const mk = eval(member), sc = eval(score);
+      state.team = eval(team6)(mk, 25); state.passives = [];
+      const g = __t.nextGym();
+      return { tiers: __t.bossTraitTiers(g.team, g.trainer), s: sc(__t.gameSim(g.team, true, [0, 1, 2, 3, 4, 5], g.trainer)) };
+    }, [member, team6, score]);
+  }
+  check(r.b0.tiers.Electric >= 3 && r.b2.tiers.Electric === r.b0.tiers.Electric + 2 && r.b2.s < r.b0.s, JSON.stringify(r));
+});
+
+test("Our held items and relics count: Thundurus without its items and relics does worse vs Clemont", async (page, check) => {
+  await setup(page, { mapIdx: 2 });
+  const r = await page.evaluate(([member, team6, relics, score]) => {
+    const mk = eval(member), sc = eval(score), rl = eval(relics);
+    const g = __t.nextGym(), order = [0, 1, 2, 3, 4, 5];
+    state.team = eval(team6)(mk, 24); state.passives = rl(["power_bracer", "onhit_ramp", "eot_atk"]);
+    const full = sc(__t.gameSim(g.team, true, order, g.trainer));
+    const noRelics = sc(__t.gameSim(g.team, true, order, g.trainer, { passives: [] }));
+    state.team.forEach(m => { m.heldItem = null; });
+    const noItems = sc(__t.gameSim(g.team, true, order, g.trainer));
+    return { full, noRelics, noItems };
+  }, [member, team6, relics, score]);
+  check(r.full > r.noRelics && r.full > r.noItems, JSON.stringify(r));
+});
+
+test("Measuring with items and relics on both sides: owned Power Bracer = 4.5, other relics and passives get a number", async (page, check) => {
+  await setup(page, { mapIdx: 2, traitBonus: 1 });
+  const r = await page.evaluate(([member, team6, relics]) => {
+    const mk = eval(member), rl = eval(relics);
+    state.team = eval(team6)(mk, 24); state.passives = rl(["power_bracer", "st_flying_memory"]);
+    const rel = id => PASSIVE_ITEM_POOL.find(x => x.id === id);
+    return { bracer: __t.relicMeasured(rel("power_bracer")), herb: __t.relicMeasured(rel("onhit_ramp")), glasses: __t.relicMeasured(rel("eot_atk")),
+      water: __t.passiveMeasured("Water"), electric: __t.passiveMeasured("Electric"), ctx: (c => c && { base: c.base, pbGain: c.pbGain, stress: c.stress, boss: c.boss })(__t.relicMeasureContext()) };
+  }, [member, team6, relics]);
+  check(Math.abs(r.bracer - 4.5) < 1e-6 && r.herb != null && r.glasses != null && r.water != null && r.electric != null, JSON.stringify(r));
+});
+
+test("Full-team catch with items and relics: a swap is measured, the carry is never the one replaced", async (page, check) => {
+  await setup(page, { mapIdx: 2 });
+  const r = await page.evaluate(([member, team6, relics]) => {
+    const mk = eval(member), rl = eval(relics);
+    state.team = eval(team6)(mk, 24); state.passives = rl(["power_bracer", "eot_atk"]);
+    const card = { id: 390, name: "Chimchar", level: 24, types: ["Fire"] };
+    const swaps = [1, 2, 3, 4, 5].map(i => __t.catchMeasured(card, i));
+    return { swaps, carry: __t.isCarryAt(0), ctx: __t.catchMeasureContext()?.list.map(c => [c.name, c.add]) };
+  }, [member, team6, relics]);
+  check(r.carry && r.swaps.every(v => v != null) && r.ctx && r.ctx.length >= 1, JSON.stringify(r));
 });
 
 run({ realEngine: file });

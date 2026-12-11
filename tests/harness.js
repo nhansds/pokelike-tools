@@ -7,7 +7,7 @@ const path = require("path");
 const { chromium } = require("playwright");
 
 const REPO = path.join(__dirname, "..");
-const EXPOSE = ["isCarryAt", "catchCandidate", "catchMeasured", "catchPickValue", "catchMeasureContext", "collectStage", "dexBonus", "shinyBonus", "nextGym", "engineBossCurve", "curveAt", "shiftLevel", "passiveMeasured", "traitW", "relicPickValue", "relicMeasured", "gameSim", "bossTraitTiers", "levelNeedFactor", "traitMods", "foeTraitTiers", "itemRowsFor", "itemSynergies", "keepValue", "dexIsNew", "catchTotal", "map0Eval", "maybeRerollMap0", "nodeFoes", "simulateGym", "foesFight", "bestOrder", "planRoute", "decisionContext", "pickNodeLearned",
+const EXPOSE = ["isCarryAt", "relicMeasureContext", "catchCandidate", "catchMeasured", "catchPickValue", "catchMeasureContext", "collectStage", "dexBonus", "shinyBonus", "nextGym", "engineBossCurve", "curveAt", "shiftLevel", "passiveMeasured", "traitW", "relicPickValue", "relicMeasured", "gameSim", "bossTraitTiers", "levelNeedFactor", "traitMods", "foeTraitTiers", "itemRowsFor", "itemSynergies", "keepValue", "dexIsNew", "catchTotal", "map0Eval", "maybeRerollMap0", "nodeFoes", "simulateGym", "foesFight", "bestOrder", "planRoute", "decisionContext", "pickNodeLearned",
   "gauntletOrder", "simOnce", "fightCap", "eliteList", "nextGym", "towerBosses", "gymList", "gymStart", "relicValue", "relicOfCard", "towerTraitBonus", "towerCarry", "cardTraitInfo", "createBot", "towerLearnTrack", "towerLearnRecord", "towerLearned", "cardIsShiny", "catchCards", "towerCatchNodeValue"];
 
 function fakeGame() {
@@ -104,7 +104,7 @@ function test(name, fn) { tests.push({ name, fn }); }
 async function run(opts = {}) {
   const { browser, page, errors } = await openGame(opts);
   let fail = 0;
-  for (const t of tests) {
+  for (const t of tests.filter(t => !process.env.ONLY || t.name.includes(process.env.ONLY))) {
     // Fresh state per test: clear what the bot remembers between calls.
     await page.evaluate(() => { localStorage.clear(); window.SILVER_ENCOUNTERS = undefined; window.GYM_LEADERS = undefined; window.ELITE_4 = undefined; });
     const notes = [];

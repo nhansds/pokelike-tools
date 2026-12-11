@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = "0.5.32";
+  const VERSION = "0.5.33";
   const OPTIONS = {
     tickMs: 500,
     stuckMs: 25000,
@@ -993,7 +993,11 @@
     const team = (opts.team || state.team || []).filter(Boolean);
     if (!team.length) return null;
     const passives = opts.passives || state.passives || [];
-    const key = JSON.stringify([order, healed, team.map(m => [m.speciesId, m.level, m.currentHp, m.heldItem?.id, m.moveTier]), foes.map(f => [f.speciesId, f.level, f.heldItem?.id, f.currentHp]), passives.map(p => p.id), opts.tierAdd || null, opts.levelAdd || 0]);
+    // The boss's passives and slot types are part of the fight: two bosses with the same species and levels but
+    // another trait bonus are different fights.
+    let enemyTiers = null;
+    try { enemyTiers = bossTraitTiers(foes, trainer || foes.trainer); } catch (_) { enemyTiers = null; }
+    const key = JSON.stringify([order, healed, team.map(m => [m.speciesId, m.level, m.currentHp, m.heldItem?.id, m.moveTier, m.types]), foes.map(f => [f.speciesId, f.level, f.heldItem?.id, f.currentHp, f.types]), enemyTiers, passives.map(p => p.id), opts.tierAdd || null, opts.levelAdd || 0]);
     if (gameSimCache.has(key)) return gameSimCache.get(key);
     let saved = null;
     try { saved = getRngSeed(); } catch (_) {}
@@ -1001,7 +1005,7 @@
     let wins = 0, margin = 0, last = null;
     const aliveN = team.map(() => 0);
     try {
-      const enemyTiers = bossTraitTiers(foes, trainer || foes.trainer);
+      if (!enemyTiers) enemyTiers = bossTraitTiers(foes, trainer || foes.trainer);
       for (let r = 0; r < GAME_SIM_RUNS; r++) {
         const mine = order.map(i => { const c = opts.levelAdd ? shiftLevel(team[i], opts.levelAdd) : cloneMon(team[i]); if (healed) c.currentHp = c.maxHp; return c; });
         const theirs = foes.map(cloneMon);
@@ -2124,16 +2128,9 @@
     const shareOf = fs => gameSim(fs, true, order, tr, { passives: mine })?.wonShare;
     // A fight we win (or lose) every time shows nothing a relic does: play the boss some levels up (or down)
     // until it is a contest, so easy bosses (Koga at 4-1-1) still give a measurement.
-    let fs = foes, stress = 0, w = shareOf(foes);
-    if (w != null && (w > 0.85 || w < 0.15)) {
-      for (const st of w > 0.85 ? [5, 10, 15, 20, 30, 40] : [-5, -10, -15, -20]) {
-        const f2 = foes.map(f => shiftLevel(f, st)); f2.trainer = foes.trainer;
-        const w2 = shareOf(f2);
-        if (w2 == null) break;
-        fs = f2; stress = st; w = w2;
-        if (w2 <= 0.85 && w2 >= 0.15) break;
-      }
-    }
+    const bossAt = st => { if (!st) return foes; const f2 = foes.map(f => shiftLevel(f, st)); f2.trainer = foes.trainer; return f2; };
+    const pick = contestStep(st => shareOf(bossAt(st)), up => (up ? CONTEST_UP : CONTEST_DOWN));
+    const stress = pick ? pick.st : 0, fs = bossAt(stress);
     const run = runOn(fs);
     const base = run(mine);
     // Bracer's gain: added if we don't have it, or what removing ours costs.
@@ -2172,6 +2169,25 @@
     const v = other == null ? null : Math.max(0.1, Math.min(3, 1.5 * (other - ctx.base) / ctx.pbGain));
     ctx.tiers.set(type, v);
     return v;
+  }
+  // A measuring fight should be a contest: a relic or a catch can't change a fight we always win or always lose.
+  // shareAt(step) = our win share with the fight shifted by step (step > 0 makes it harder for us). Walks in
+  // the needed direction until the share crosses 50% and keeps the step closest to it (fine steps: a jump from
+  // 10% to 90% in one 5-level step left Power Bracer nothing to show).
+  const CONTEST_UP = [2, 4, 6, 8, 11, 14, 18, 24, 32, 40], CONTEST_DOWN = [-2, -4, -6, -8, -11, -14, -18, -24, -32];
+  function contestStep(shareAt, stepsFor) {
+    const w0 = shareAt(0);
+    if (w0 == null) return null;
+    let best = { st: 0, w: w0 };
+    if (w0 >= 0.3 && w0 <= 0.7) return best;
+    const harder = w0 > 0.5;
+    for (const st of stepsFor(harder)) {
+      const w = shareAt(st);
+      if (w == null) break;
+      if (Math.abs(w - 0.5) < Math.abs(best.w - 0.5)) best = { st, w };
+      if (harder ? w <= 0.5 : w >= 0.5) break;
+    }
+    return best;
   }
   // ---- Catches measured with the game's engine (tower) ----
   // Each catch card is played into the boss fights ahead: the next boss and the region's last boss, with the
@@ -2222,20 +2238,14 @@
     if (!order || order.length !== team.length) return null;
     const tr = g.trainer || foes0.trainer, mine = state.passives || [];
     const sim = (t, foes, list) => gameSim(foes, true, t.order || order, tr, { team: t.team || t, passives: list || mine });
-    let add = 0, foes = foes0, base = sim(team, foes);
+    // Lost now: our team (and the card) some levels up. Won every time: the boss some levels up.
+    const bossAt = st => { if (!st) return foes0; const f2 = foes0.map(f => shiftLevel(f, st)); f2.trainer = foes0.trainer; return f2; };
+    const at = st => st >= 0 ? sim(team, bossAt(st)) : sim(team.map(m => shiftLevel(m, -st)), foes0);
+    // st > 0: boss up; st < 0: us up by -st.
+    const pick = contestStep(st => at(st)?.wonShare, up => (up ? CONTEST_UP : CONTEST_DOWN));
+    if (!pick) return null;
+    const add = pick.st < 0 ? -pick.st : 0, foes = pick.st > 0 ? bossAt(pick.st) : foes0, base = at(pick.st);
     if (!base) return null;
-    if (base.wonShare < 0.15) {
-      for (const a of [4, 8, 12, 16, 24, 32]) {
-        const x = sim(team.map(m => shiftLevel(m, a)), foes); if (!x) break;
-        add = a; base = x; if (x.wonShare >= 0.15) break;
-      }
-    } else if (base.wonShare > 0.85) {
-      for (const st of [5, 10, 15, 20, 30, 40]) {
-        const f2 = foes0.map(f => shiftLevel(f, st)); f2.trainer = foes0.trainer;
-        const x = sim(team, f2); if (!x) break;
-        foes = f2; base = x; if (x.wonShare <= 0.85) break;
-      }
-    }
     const ours = add ? team.map(m => shiftLevel(m, add)) : team.map(m => m);
     const pb = (typeof PASSIVE_ITEM_POOL !== "undefined" ? PASSIVE_ITEM_POOL : []).find(x => x.id === "power_bracer") || { id: "power_bracer" };
     const hasPb = mine.some(x => x.id === "power_bracer");
