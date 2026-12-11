@@ -37,9 +37,15 @@ function engineScript(file) {
     body = body.replace(/([|(,=:?&!\[{]|\breturn)\s*\.([A-Za-z_$][\w$]*)/g, (m, a, b) => `${a}["${b}"]`);
     return [name, body];
   });
+  // Each function starts with an alias to the obfuscator's text lookup (const Rxd=RUx;). The lookups were resolved
+  // when dumping, so the aliases are dead code; their targets are not in the dump: give them an empty stand-in.
+  const names = new Set(chunks.map(c => c[0].replace(/^const /, "")));
+  const aliases = new Set();
+  for (const [, body] of chunks) for (const m of body.matchAll(/\bconst [A-Za-z_$][\w$]*=([A-Za-z_$][\w$]*)[;,]/g)) if (!names.has(m[1])) aliases.add(m[1]);
   return `(() => {
   const chunks = ${JSON.stringify(chunks)};
   window.cCp = window.cCp || (() => {});
+  for (const a of ${JSON.stringify([...aliases])}) if (!(a in window)) window[a] = () => undefined;
   window.__engineBad = [];
   // The dump also lists built-ins it saw used (JSON, Math...): never replace those.
   const builtin = new Set(["JSON", "Math", "Reflect", "Intl", "Atomics", "Number", "String", "Object", "Array", "Date", "Promise", "Map", "Set", "Symbol", "Error", "RegExp", "Boolean"]);

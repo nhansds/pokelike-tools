@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = "0.5.43";
+  const VERSION = "0.5.44";
   const OPTIONS = {
     tickMs: 500,
     stuckMs: 25000,
@@ -2418,7 +2418,8 @@
     if (type in standInCache) return standInCache[type];
     let best = null;
     try {
-      const all = Object.values(window.__POKEDEX__ || {}).filter(d => d && d.baseStats && Array.isArray(d.types) && d.types.includes(type));
+      // The game's Pokedex is keyed by id (entries carry no id of their own).
+      const all = Object.entries(window.__POKEDEX__ || {}).filter(([, d]) => d && d.baseStats && Array.isArray(d.types) && d.types.includes(type)).map(([k, d]) => ({ ...d, id: d.id ?? d.speciesId ?? Number(k) }));
       const bst = d => Object.values(d.baseStats).reduce((a, b) => a + (Number(b) || 0), 0);
       const pool = all.filter(d => d.types.length === 1).length ? all.filter(d => d.types.length === 1) : all;
       for (const d of pool) { const v = Math.abs(bst(d) - 450); if (!best || v < best.v) best = { d, v }; }
