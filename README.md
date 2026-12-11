@@ -55,16 +55,17 @@ and starts the next run by itself after a win or a loss.
 - **Catches (tower):** each catch card is also played on the game's engine against the next boss and the
   region's last boss: added to the team, or with a full team in place of the two members it would most likely
   replace (never the carry). It is played in the form it will have at that level and with its line's permanent
-  stat buffs. The gain counts in Power Bracer units (Bracer = 0.8 catch points, tuned on real fights) and is blended half and half
+  stat buffs. The gain counts in Power Bracer units (Bracer = 0.6 catch points, tuned on real fights) and is blended half and half
   with the hand score. Measured catches are marked `~` in the log.
 - **Levels (tower):** route planning plays the next boss on the game's engine with the team 0-24 levels higher, so
   a path's trainer and battle levels count by what they really do against that boss. When the boss is lost at
   today's levels, catch nodes count much less. Relics and passives are measured against a fight that is a
   contest: an easy boss is played some levels higher for the measurement.
 - **Tuned on real fights:** the hand-set relic values and passive weights were fitted to the game's real battle
-  engine over 74 boss fights (every region's gym leaders and Elite Four, with their held items and passive bonuses,
-  against varied teams): 32 relics that work for any team got a correction (Hard Stone, Iron Ball, Rock Incense,
-  Dusk Stone x3; Wise Glasses x1.5; Power Herb x0.45; Berry Juice x0.4), and each passive's weight was rescaled.
+  engine: boss fights from every region's gym leaders and Elite Four (with their held items and passive bonuses),
+  then refit on carry builds (the carry 8 levels above teammates chosen for passives). 33 relics that work for any
+  team got a correction (Hard Stone, Iron Ball, Rock Incense, Dusk Stone x3; Smooth Rock x3; Poison Barb x1.9;
+  Wise Glasses x1.5; Power Herb x0.46), and each passive's weight was rescaled.
   `node tests/tune.js` repeats it (see `tests/README.md`).
 - **Passives (tower):** each passive's weight is half a hand-set weight and half what one more level of it does in
   the next boss fight on the game's engine (Bug, which gives levels after fights, keeps the hand weight).

@@ -19,7 +19,7 @@ Run everything with `node tests/run-all.js`.
   measures every fight relic, every passive and some catch cards the way the bot does in a run, next to the hand
   values. The summary gives the per-relic and per-passive ratios and the catch scale used for RELIC_TUNE, TRAIT_W
   and CATCH_PB_POINTS in `bot_play.js`. `START=1000` plays another set of scenarios, to check a tuning on fights
-  it was not fitted to.
+  it was not fitted to; `CARRY=1` plays carry builds (the carry 8 levels above teammates chosen for passives).
 
 The fake game's type chart and base stats are standard values typed in for the tests. On pokelike.xyz the bot reads the game's own data.
 

@@ -112,14 +112,14 @@ test("Carry: a catch sharing the carry's type scores higher", async (page, check
   check(r.flying > r.water, JSON.stringify(r));
 });
 
-test("Relics tuned on real fights: Power Bracer first; Hard Stone (defense, x3 in real fights) now above Big Root (x0.74)", async (page, check) => {
+test("Relics tuned on real carry-build fights: Power Bracer first; Hard Stone (x3) as good as Big Root; Muscle Band above both", async (page, check) => {
   await tower(page);
   const r = await page.evaluate(() => {
     const carry = mon(74, 20, 1, 0); carry._isStarter = true; state.team = [carry]; // Geodude: Rock carry
     const v = id => __t.relicValue(PASSIVE_ITEM_POOL.find(p => p.id === id));
     return { bracer: v("power_bracer"), root: v("lifesteal"), band: v("crit_boost"), stone: v("def_onhit_all") };
   });
-  check(r.bracer > r.stone && r.stone > r.root && r.band > r.root, JSON.stringify(r));
+  check(r.bracer > r.band && r.band > r.stone && Math.abs(r.stone - r.root) < 0.2, JSON.stringify(r));
 });
 
 test("Starting relics: Aerodactyl (ATK 105, DEF 65) takes Flying Memory, not Relic Statue; Onix (DEF 160) wants Relic Statue", async (page, check) => {
@@ -195,14 +195,14 @@ test("Trait weights: with a slow carry a Flying tier beats a Steel tier; a Flyin
   check(r.fly > r.steel && r.flyGem > r.fly, JSON.stringify(r));
 });
 
-test("Trait weights tuned on real fights: Fighting is no longer last; Flying still counts little for a fast carry", async (page, check) => {
+test("Trait weights tuned on real carry-build fights: Normal and Steel above Water; Flying still counts little for a fast carry", async (page, check) => {
   await tower(page);
   const r = await page.evaluate(() => {
     const carry = mon(142, 12, 1, 0); carry._isStarter = true; state.team = [carry, mon(16, 10, 1, 0)]; state.passives = [];
     const b = t => __t.towerTraitBonus([t], [{ type: t, have: 2, next: 4, tier: 1, isNew: true }]);
     return Object.fromEntries(["Water", "Normal", "Steel", "Poison", "Fighting", "Flying"].map(t => [t, b(t)]));
   });
-  check(r.Fighting > r.Steel && r.Fighting > r.Water && r.Flying < Math.min(r.Water, r.Normal, r.Steel), JSON.stringify(r));
+  check(r.Normal > r.Water && r.Steel > r.Water && r.Fighting > r.Water && r.Flying < Math.min(r.Water, r.Normal, r.Steel), JSON.stringify(r));
 });
 
 test("Pokedex: a species never caught gets a catch bonus (game's Pokedex first, else the bot's own record)", async (page, check) => {

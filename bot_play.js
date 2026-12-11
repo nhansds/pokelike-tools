@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = "0.5.35";
+  const VERSION = "0.5.36";
   const OPTIONS = {
     tickMs: 500,
     stuckMs: 25000,
@@ -1800,9 +1800,9 @@
   //   Rock      33/67/100%: +1/+2/+3 DEF & SpDEF after attacking
   //   Fighting  survivors +ATK when one of ours faints: the carry leads, so it rarely fires
   // Tuned on the game's real battle engine (tests/tune.js, 2026-12-11): the hand weights from the descriptions
-  // scaled by what one more level of each passive did over 74 boss fights (gym leader and Elite Four teams with
-  // their held items and passive bonuses, varied teams and relics). Bug acts after fights and keeps its weight.
-  const TRAIT_W = { Bug: 1.7, Fairy: 1.66, Fire: 1.65, Ground: 1.58, Flying: 1.55, Fighting: 1.49, Normal: 1.43, Poison: 1.36, Rock: 1.33, Dark: 1.18, Ghost: 1.13, Steel: 1.12, Dragon: 1.03, Psychic: 1.02, Water: 1.01, Electric: 0.92, Grass: 0.72, Ice: 0.66 };
+  // scaled by what one more level of each passive did in boss fights (gym leader and Elite Four teams with their
+  // held items and passive bonuses), refit on carry builds. Bug acts after fights and keeps its weight.
+  const TRAIT_W = { Ground: 2.52, Flying: 2.15, Bug: 1.7, Fairy: 1.68, Fire: 1.57, Normal: 1.51, Poison: 1.35, Steel: 1.33, Dark: 1.31, Fighting: 1.29, Rock: 1.26, Ghost: 1.17, Dragon: 1.13, Water: 0.94, Electric: 0.94, Psychic: 0.91, Grass: 0.83, Ice: 0.58 };
   // Owned relics that only work once a trait is active (Flame Plate needs the Fire trait; Flying Gem, Swift Wing
   // and Flyinium Z need Speed boosts, which the Flying trait gives).
   function relicsWaitingOn(type) {
@@ -2204,9 +2204,10 @@
   // in Power Bracer units: Bracer's gain in the same fight = CATCH_PB_POINTS catch points.
   // Fights are played as a contest: when the boss is lost at today's levels our team (and the card) are played
   // some levels up, about the levels we would have by then; when it is won every time, the boss is played up.
-  // 0.8: the spread of the measured half matches the hand half over 284 catch cards in real fights (tests/tune.js),
-  // so the two count equally. (2.5 made the measurement three times louder than the hand score.)
-  const CATCH_PB_POINTS = 0.8;
+  // 0.6: the spread of the measured half matches the hand half over catch cards in real fights (tests/tune.js:
+  // 0.8, 0.55 on other teams, 0.45 in carry builds), so the two count equally. (2.5 made the measurement three
+  // times louder than the hand score.)
+  const CATCH_PB_POINTS = 0.6;
   let catchMeasureCtx = null;
   function catchTemplate() {
     const team = (state.team || []).filter(Boolean), carry = towerCarry();
@@ -2338,17 +2339,18 @@
     const fit = isTower() ? Math.max(0.4, Math.min(1, traitFit(type))) : 1;
     return lvl * fit;
   }
-  // Per-relic corrections from real fights (tests/tune.js, 2026-12-11): each relic's average measured value over
-  // 74 boss fights divided by its average hand value, x0.3 to x3. Only relics that work for any team: ones tied
+  // Per-relic corrections from real fights (tests/tune.js, 2026-12-11), refit on carry builds (CARRY=1: the
+  // carry 8 levels above teammates chosen for passives, as the bot plays the tower): each relic's average measured
+  // value over the boss fights divided by its average hand value, x0.3 to x3. Only relics that work for any team: ones tied
   // to a type or passive, and combo relics that need another source (stat drops, poison, paralysis, dodges, heals)
   // keep the hand value; in a run they are measured on the real team anyway.
   const RELIC_TUNE = {
     no_item_buff: 3, def_onhit_all: 3, slow_armor: 3, dark_dodge: 3, enigma_berry: 3, eot_def: 3,
-    enemy_recoil: 2.89, ground_eot_slow: 2.63, rand_nerf: 2.07, dmg_cap: 1.85, dark_splash: 1.79,
-    speed_diff: 1.74, crit_overflow: 1.73, booster_energy: 1.69, rand_start: 1.65, ko_boost: 1.62,
-    poison_onhit: 1.56, shield_guard: 1.56, eot_atk: 1.53, rand_boost: 1.46, crit_flinch: 1.37,
-    clear_amulet: 1.26, speed_start: 1.2, lead_speed: 0.81, lifesteal: 0.74, ground_memory: 0.6,
-    onhit_ramp: 0.45, berry_juice: 0.41, spa_specs: 0.3, all_half: 0.3, poison_guard: 0.3, poison_armor: 0.3
+    ground_eot_slow: 2.99, enemy_recoil: 2.93, poison_onhit: 1.9, eject_pack: 1.88, dark_splash: 1.86,
+    shield_guard: 1.86, booster_energy: 1.85, crit_overflow: 1.82, dmg_cap: 1.79, rand_nerf: 1.79,
+    rand_start: 1.73, ko_boost: 1.62, speed_diff: 1.58, speed_start: 1.56, eot_atk: 1.54, rand_boost: 1.35,
+    crit_flinch: 1.35, clear_amulet: 1.35, ice_onhit_double: 1.32, crit_boost: 1.21, lead_speed: 0.81,
+    ground_memory: 0.71, poison_guard: 0.53, onhit_ramp: 0.46, spa_specs: 0.3, all_half: 0.3, poison_armor: 0.3
   };
   function relicValueBase(r) {
     if (!r) return 1;

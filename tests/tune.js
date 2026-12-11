@@ -36,9 +36,11 @@ if (!file) { console.log("no battle code dump: put it in tests/.engine/ or set P
   const t0 = Date.now();
   // START=<n> begins at scenario n: other teams and relics, to check a tuning on fights it was not fitted to.
   const START = Number(process.env.START) || 0;
+  // CARRY=1: carry builds (the carry 8 levels up, the rest chosen to switch passives on).
+  const CARRY = process.env.CARRY === "1";
   for (let k = START; k < START + N; k++) {
     const boss = bosses[k % bosses.length];
-    const out = await page.evaluate(([boss, k]) => {
+    const out = await page.evaluate(([boss, k, CARRY]) => {
       // Seeded choices so a run can be repeated.
       let s = 1000 + k * 7919;
       const rnd = () => { s = (s * 1103515245 + 12345) % 2147483648; return s / 2147483648; };
@@ -62,7 +64,17 @@ if (!file) { console.log("no battle code dump: put it in tests/.engine/ or set P
       carry.heldItem = it(pickOne(["scope_lens", "choice_specs", "choice_band", "leftovers", "expert_belt", "wide_lens", "metronome", "shell_bell", "magnet", "assault_vest"]));
       const size = 2 + Math.floor(rnd() * 4);
       state.team = [carry];
-      while (state.team.length < size) { const id = pickOne(ids); if (!state.team.some(m => m.speciesId === id)) state.team.push(mk(id, top - 1 - Math.floor(rnd() * 3))); }
+      if (CARRY) {
+        // Carry build: the carry does the fighting, 8 levels above the rest, who are there for the passives:
+        // pairs of 1-2 build types (one of them the carry's own) so those passives are on.
+        const build = [pickOne(carry.types), pickOne(["Fire", "Water", "Dark", "Psychic", "Fairy", "Normal", "Fighting", "Ground", "Rock", "Steel", "Poison", "Ghost", "Dragon", "Ice", "Grass", "Bug", "Flying", "Electric"])];
+        for (let tries = 0; state.team.length < Math.max(size, 4) && tries < 400; tries++) {
+          const t = build[state.team.length % 2], id = pickOne(ids);
+          if (__POKEDEX__[id].types.includes(t) && !state.team.some(m => m.speciesId === id)) state.team.push(mk(id, top - 8));
+        }
+      } else {
+        while (state.team.length < size) { const id = pickOne(ids); if (!state.team.some(m => m.speciesId === id)) state.team.push(mk(id, top - 1 - Math.floor(rnd() * 3))); }
+      }
       if (state.team[1] && rnd() < 0.5) state.team[1].heldItem = it(pickOne(["assault_vest", "leftovers", "shell_bell", "rocky_helmet"]));
       const fightRelics = PASSIVE_ITEM_POOL.filter(r => r && r.id && !r.curse && !r.retired && !__t.isRunLongRelic(r));
       const nOwn = Math.floor(rnd() * 3);
@@ -92,7 +104,7 @@ if (!file) { console.log("no battle code dump: put it in tests/.engine/ or set P
         if (hand != null && m != null) catches.push([d.name, +hand.toFixed(3), +(m / __t.CATCH_PB_POINTS).toFixed(4)]);
       }
       return { boss: boss.name, carry: carry.name, item: carry.heldItem?.id, size, own: state.passives.map(p => p.id), stress: ctx.stress, relics, passives, catches };
-    }, [boss, k]);
+    }, [boss, k, CARRY]);
     if (out.skipped) { console.log(`#${k} ${out.boss}: no contest, skipped`); continue; }
     rows.relics.push(...out.relics.map(r => [...r, k]));
     rows.passives.push(...out.passives.map(r => [...r, k]));
