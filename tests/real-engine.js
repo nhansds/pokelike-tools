@@ -35,8 +35,14 @@ function engineScript(file) {
     body = body.replace(/^const ([A-Za-z_$][\w$]*) =/gm, "var $1 =");
     // The dump turned ["x"] into .x, which also hit array literals (["Normal"] -> .Normal): put those back.
     body = body.replace(/([|(,=:?&!\[{]|\breturn)\s*\.([A-Za-z_$][\w$]*)/g, (m, a, b) => `${a}["${b}"]`);
+    // A function the game holds in a variable (const _isEnemyMon = h => ...) is dumped as its bare source: give
+    // it its name back. Natives and anti-cheat helpers the page wraps (fetch, pk*) and the bot's own wrappers stay out.
+    if (!/^const /.test(name) && !/^\s*(async\s+)?function\s*\*?\s*[A-Za-z_$]|^\s*class\s+[A-Za-z_$]/.test(body)) {
+      if (/^(fetch|setTimeout|setInterval|ga|L|pk[A-Z]\w*)$/.test(name) || /__pokelikeBot/.test(body)) return null;
+      body = `var ${name} = (${body.replace(/;\s*$/, "")});`;
+    }
     return [name, body];
-  });
+  }).filter(Boolean);
   // Each function starts with an alias to the obfuscator's text lookup (const Rxd=RUx;). The lookups were resolved
   // when dumping, so the aliases are dead code; their targets are not in the dump: give them an empty stand-in.
   const names = new Set(chunks.map(c => c[0].replace(/^const /, "")));
@@ -50,6 +56,17 @@ function engineScript(file) {
   // The dump also lists built-ins it saw used (JSON, Math...): never replace those.
   const builtin = new Set(["JSON", "Math", "Reflect", "Intl", "Atomics", "Number", "String", "Object", "Array", "Date", "Promise", "Map", "Set", "Symbol", "Error", "RegExp", "Boolean"]);
   for (const [name, body] of chunks) { if (builtin.has(name.replace(/^const /, ""))) continue; try { (0, eval)(body); } catch (e) { window.__engineBad.push(name + ": " + e.message); } }
+  // Dumps before 0.5.46 wrote functions inside tables (TRAIT_SHORT...) as strings of their source: made code again.
+  const fnText = /^\\s*(async\\s+)?(function\\b|\\([^()]*\\)\\s*=>|[A-Za-z_$][\\w$]*\\s*=>)/;
+  const revive = (o, d) => {
+    if (!o || typeof o !== "object" || d > 3) return;
+    for (const k of Object.keys(o)) {
+      const v = o[k];
+      if (typeof v === "string" && fnText.test(v)) { try { const f = (0, eval)("(" + v + ")"); if (typeof f === "function") o[k] = f; } catch (_) {} }
+      else if (v && typeof v === "object") revive(v, d + 1);
+    }
+  };
+  for (const [name] of chunks) if (/^const /.test(name)) { try { revive(window[name.slice(6)], 0); } catch (_) {} }
   // Dumps made before 0.5.34 wrote Sets as {}: rebuild them (the legendary set from LEGENDARY_IDS, the rest empty).
   for (const n of ["LEGENDARY_ID_SET", "ALL_CATCHABLE_IDS", "NEVER_WILD_IDS", "ACHX_NOT_IN_TOTAL", "BFX_LEGACY_MOVES", "GEN2_ONLY_TRAINER_KEYS", "MISCLICK_ITEM_IDS", "TOWER_BG_TYPES"]) {
     const v = window[n];

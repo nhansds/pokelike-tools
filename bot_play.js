@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = "0.5.45";
+  const VERSION = "0.5.46";
   const OPTIONS = {
     tickMs: 500,
     stuckMs: 25000,
@@ -4161,19 +4161,25 @@
             let src; try { src = deob(Function.prototype.toString.call(f)); } catch (_) { continue; }
             out.push(`\n// ===== ${n}\n${src}`);
             done.push(n);
-            for (const c of src.match(/\b[A-Z][A-Z0-9_]{3,}\b/g) || []) consts.add(c);
+            for (const c of src.match(/(?<![\w$])_?[A-Z][A-Z0-9_]{3,}\b/g) || []) consts.add(c);
             for (const h of src.match(/\b_[A-Za-z][\w$]*(?=\s*\()/g) || []) if (!seen.has(h)) { seen.add(h); more.push(h); }
           }
           queue = more.sort();
         }
-        const cfun = (k, v) => (typeof v === "function" ? deob(Function.prototype.toString.call(v)) : v);
+        // Text patterns keep their source (JSON would write {}): a marker, put back as new RegExp(...) below.
+        // Functions inside them (tables of text helpers) are written as code, not as a string of their source.
+        let res = [];
+        const cfun = (k, v) => (typeof v === "function" ? `@@RE${res.push(v) - 1}@@` : v instanceof RegExp ? `@@RE${res.push(v) - 1}@@` : v);
+        const reBack = j => j.replace(/"@@RE(\d+)@@"/g, (m, i) => (typeof res[i] === "function" ? `(${deob(Function.prototype.toString.call(res[i]))})` : `new RegExp(${JSON.stringify(res[i].source)}, ${JSON.stringify(res[i].flags)})`));
         let nConst = 0;
         for (const c of [...consts].sort()) {
           const v = look(c);
           if (v == null || typeof v === "function" || v === JSON || v === Math) continue;
           // Sets and Maps keep their contents (JSON would write {}).
           const val = v instanceof Set ? [...v] : v instanceof Map ? [...v.entries()] : v;
+          res = [];
           let json; try { json = JSON.stringify(val, cfun, 1); } catch (_) { continue; }
+          if (json) json = reBack(json);
           if (!json || json.length > (opts.all ? 8000000 : 400000)) continue;
           out.push(`\n// ===== const ${c}\nconst ${c} = ${v instanceof Set ? `new Set(${json})` : v instanceof Map ? `new Map(${json})` : json};`);
           nConst++;

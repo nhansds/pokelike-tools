@@ -22,6 +22,18 @@ Run everything with `node tests/run-all.js`.
   and CATCH_PB_POINTS in `bot_play.js`. `START=1000` plays another set of scenarios, to check a tuning on fights
   it was not fitted to; `CARRY=1` plays carry builds (the carry 8 levels above teammates chosen for passives).
 
+- `sim/tower-sim.js` (not a test, run by hand): **the whole game, offline**. `node tests/sim/tower-sim.js 10 4
+  Thundurus` plays 10 Battle Tower runs of stage 4 with Thundurus. The game's own code (the `dumpGameCode()` dump
+  in `tests/.engine/`) runs in a headless page on a bare skeleton of its screens, with the Pokedex served locally:
+  its own maps, region bosses, wild Pokemon, trainers, catch, item and relic offers. The bot (`bot_brain.js` +
+  `bot_play.js`) plays it through the page, as in the browser, on a fast-forwarded clock (about 20 s a run). Each
+  run prints how many bosses it beat and the last team. `SEED=n` changes the luck (the game's generator and
+  Math.random are seeded), `VERBOSE=1` prints the bot's log and every screen. What the dump lacks is stood in:
+  the run-verification helpers as they behave with verification off, a starter in the Hall of Fame (legendaries
+  are offered from egg entries), and, for dumps made before 0.5.45, the fight screen (`runBattle`, then HP and
+  held items back, +2 levels for the survivors, evolutions). Names the game calls that are missing become empty
+  functions, listed at the end as "stubs called".
+
 The fake game's type chart and base stats are standard values typed in for the tests. On pokelike.xyz the bot reads the game's own data.
 
 To add a scenario, copy a `test(...)` block in `planner.test.js`: build a team with `mon(speciesId, level, hpFraction, moveTier)`, a map with `buildMap([[...path 1 nodes], [...path 2 nodes]])`, then check `pick()`.
