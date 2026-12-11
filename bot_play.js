@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = "0.5.37";
+  const VERSION = "0.5.38";
   const OPTIONS = {
     tickMs: 500,
     stuckMs: 25000,
@@ -1002,7 +1002,7 @@
     // another trait bonus are different fights.
     let enemyTiers = null;
     try { enemyTiers = bossTraitTiers(foes, trainer || foes.trainer); } catch (_) { enemyTiers = null; }
-    const key = JSON.stringify([order, healed, team.map(m => [m.speciesId, m.level, m.currentHp, m.heldItem?.id, m.moveTier, m.types]), foes.map(f => [f.speciesId, f.level, f.heldItem?.id, f.currentHp, f.types]), enemyTiers, passives.map(p => p.id), opts.tierAdd || null, opts.levelAdd || 0, gameSimRuns()]);
+    const key = JSON.stringify([order, healed, team.map(m => [m.speciesId, m.level, m.currentHp, m.heldItem?.id, m.moveTier, m.types, m.tmMove || null]), foes.map(f => [f.speciesId, f.level, f.heldItem?.id, f.currentHp, f.types]), enemyTiers, passives.map(p => p.id), opts.tierAdd || null, opts.levelAdd || 0, gameSimRuns()]);
     if (gameSimCache.has(key)) return gameSimCache.get(key);
     let saved = null;
     try { saved = getRngSeed(); } catch (_) {}
