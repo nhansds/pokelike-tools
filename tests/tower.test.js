@@ -342,6 +342,21 @@ test("dumpBattleCode: saves battle functions with obfuscated text lookups resolv
   check(r.has && r.konst && !r.ui && r.res.decoders >= 1, JSON.stringify(r));
 });
 
+test("dumpGameCode: the whole game for the simulator: map and UI functions too, plus the Pokedex", async (page, check) => {
+  const r = await page.evaluate(async () => {
+    const sc = document.createElement("script");
+    sc.textContent = `function generateMapFake(n){return { nodes: n };} function renderMapFake(){return 2;}`;
+    document.head.appendChild(sc);
+    let text = "";
+    const orig = URL.createObjectURL; URL.createObjectURL = b => { b.text().then(t => { text = t; }); return "blob:x"; };
+    window.__pokelikeBot.dumpGameCode();
+    await new Promise(r => setTimeout(r, 300));
+    URL.createObjectURL = orig;
+    return { map: text.includes("generateMapFake"), ui: text.includes("renderMapFake"), dex: text.includes("window.__POKEDEX__ = {") };
+  });
+  check(r.map && r.ui && r.dex, JSON.stringify(r));
+});
+
 test("Game engine: fights run on copies with the run's random generator put back; boss passives as the game sets them", async (page, check) => {
   await tower(page);
   const r = await page.evaluate(() => {

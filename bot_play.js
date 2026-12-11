@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = "0.5.42";
+  const VERSION = "0.5.43";
   const OPTIONS = {
     tickMs: 500,
     stuckMs: 25000,
@@ -4098,7 +4098,10 @@
       // functions use. Nothing is called except the game's own text-lookup functions. Send the file to Claude.
       //   __pokelikeBot.dumpBattleCode()            battle-related functions
       //   __pokelikeBot.dumpBattleCode(["fnName"])  also these names
-      dumpBattleCode(extra = []) {
+      // The whole game (not only battles) for the offline tower simulator: every non-native function, the constants
+      // they use, and the Pokedex. Several MB.
+      dumpGameCode() { return this.dumpBattleCode([], { all: true }); },
+      dumpBattleCode(extra = [], opts = {}) {
         const WANT = /battle|damage|calc|stat|stage|trait|passive|relic|poison|status|crit|heal|held|item|move|attack|turn|fight|burn|freez|paraly|sleep|flinch|execute|faint|speed|level|exp|endless|tower|buff|nerf|boss|trainer|mega|weather|splash|drain|recoil|dodge|effect|hit|tier|shiny|berry|gem|plate|memory|tera|zmove|ability|accuracy|miss|priority|switch|ko\b|onKo|team|enemy|foe|power|tm|tutor/i;
         const UI = /^(render|draw|show|hide|update.*(ui|hud|screen|display)|anim|play(sound|music|sfx)|sfx|toast|tooltip|open.*modal|close.*modal|build.*html|.*html$)/i;
         const look = name => {
@@ -4134,7 +4137,7 @@
         const isNative = f => /\[native code\]/.test(Function.prototype.toString.call(f));
         const names = new Set(extra);
         for (const k of Object.getOwnPropertyNames(window)) {
-          if (/^__pokelike|^webkit|^on[a-z]/.test(k) || UI.test(k) || !WANT.test(k)) continue;
+          if (/^__pokelike|^webkit|^on[a-z]/.test(k) || (!opts.all && (UI.test(k) || !WANT.test(k)))) continue;
           let v; try { v = window[k]; } catch (_) { continue; }
           if (typeof v === "function" && !isNative(v)) names.add(k);
         }
@@ -4165,16 +4168,22 @@
           // Sets and Maps keep their contents (JSON would write {}).
           const val = v instanceof Set ? [...v] : v instanceof Map ? [...v.entries()] : v;
           let json; try { json = JSON.stringify(val, cfun, 1); } catch (_) { continue; }
-          if (!json || json.length > 400000) continue;
+          if (!json || json.length > (opts.all ? 8000000 : 400000)) continue;
           out.push(`\n// ===== const ${c}\nconst ${c} = ${v instanceof Set ? `new Set(${json})` : v instanceof Map ? `new Map(${json})` : json};`);
           nConst++;
+        }
+        if (opts.all) {
+          // The Pokedex the game loaded (data/pokedex.json): species, types, base stats.
+          let dex = null;
+          try { dex = window.__POKEDEX__ || look("_staticPokedex"); } catch (_) {}
+          if (dex) { try { out.push(`\n// ===== pokedex\nwindow.__POKEDEX__ = ${JSON.stringify(dex)};`); } catch (_) {} }
         }
         const text = out.join("\n");
         const resolved = Object.values(decoders).filter(Boolean).length;
         try {
           const a = document.createElement("a");
           a.href = URL.createObjectURL(new Blob([text], { type: "text/javascript" }));
-          a.download = `pokelike-battle-code-${new Date().toISOString().slice(0, 10)}.js`;
+          a.download = `pokelike-${opts.all ? "game" : "battle"}-code-${new Date().toISOString().slice(0, 10)}.js`;
           document.body.appendChild(a); a.click(); a.remove();
           setTimeout(() => URL.revokeObjectURL(a.href), 10000);
         } catch (e) { console.warn("[Pokelike Bot] download failed, use the returned text", e); }

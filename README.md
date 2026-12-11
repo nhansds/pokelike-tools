@@ -143,6 +143,7 @@ On pokelike.xyz, `__pokelikeBot.<command>()`:
 | `buildPlan()` | The passive build for the carry, chosen on the game's engine, with the runners-up. |
 | `coverage()` | Boss foes ahead that the carry's move barely hurts (0x means Struggle), and the teammate covering each. |
 | `passiveVsLevels()` | One more level of each passive vs the next boss, priced in levels; and what a catch node counts now. |
+| `dumpGameCode()` | Saves the whole game's code and Pokedex as a file, for the offline tower simulator (several MB; keep it private, don't commit it). |
 | `bossCurve()` | Next boss win chance on the game's engine at +0..24 levels (used by route planning). |
 | `passiveWeights()` | Passive weights: hand-set, measured on the game's engine, learned, and used. |
 | `starters()` | Ranks your tower starters as carries (open the tower starter screen first). |
