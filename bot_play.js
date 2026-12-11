@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = "0.5.39";
+  const VERSION = "0.5.40";
   const OPTIONS = {
     tickMs: 500,
     stuckMs: 25000,
@@ -2213,10 +2213,10 @@
   // in Power Bracer units: Bracer's gain in the same fight = CATCH_PB_POINTS catch points.
   // Fights are played as a contest: when the boss is lost at today's levels our team (and the card) are played
   // some levels up, about the levels we would have by then; when it is won every time, the boss is played up.
-  // 0.6: the spread of the measured half matches the hand half over catch cards in real fights (tests/tune.js:
-  // 0.8, 0.55 on other teams, 0.45 in carry builds), so the two count equally. (2.5 made the measurement three
-  // times louder than the hand score.)
-  const CATCH_PB_POINTS = 0.6;
+  // 0.4: the spread of the measured half matches the hand half over catch cards in real fights (tests/tune.js
+  // with Struggle for immune targets: 0.29 and 0.37 in carry builds, 0.48 on other teams), so the two count
+  // equally. (Before Struggle it read 0.45-0.8; 2.5 made the measurement three times louder than the hand.)
+  const CATCH_PB_POINTS = 0.4;
   let catchMeasureCtx = null;
   function catchTemplate() {
     const team = (state.team || []).filter(Boolean), carry = towerCarry();
@@ -2370,6 +2370,7 @@
   }
   function buildPlan() {
     if (!isTower() || !gameSimReady() || !planCarry()) return null;
+    try { if (localStorage.getItem("pokelikeBotBuildPlan") === "0") return null; } catch (_) {}
     const ck = JSON.stringify([towerMapIndex(), towerBosses().map(g => g.name), planCarry().speciesId, (state.team || []).map(m => m && m.speciesId), (state.passives || []).map(p => p.id)]);
     if (buildPlanCache && buildPlanCache.ck === ck) return buildPlanCache.plan;
     buildPlanCache = { ck, plan: null };

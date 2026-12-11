@@ -20,7 +20,8 @@ if (!file) { console.log("no battle code dump: put it in tests/.engine/ or set P
   const { browser, page, errors } = await openGame({ realEngine: file });
   page.on("console", m => { const t = m.text(); if (/could not be used|Error/.test(t)) console.log("PAGE:", t.slice(0, 700)); });
   // 48 fights per estimate (the bot's default is 12): steadier numbers to tune from.
-  await page.evaluate(() => localStorage.setItem("pokelikeBotSimRuns", "48"));
+  await page.evaluate(() => { localStorage.setItem("pokelikeBotSimRuns", "48"); localStorage.setItem("pokelikeBotBuildPlan", "0"); });
+  // (No build plan: relics and passives are measured on the scenario's own team, as the hand values see it.)
   // Species from every boss team in the game's data, plus Thundurus.
   const bosses = await page.evaluate(() => {
     const lists = ["GYM_LEADERS", "JOHTO_GYM_LEADERS", "HOENN_GYM_LEADERS", "SINNOH_GYM_LEADERS", "KALOS_GYM_LEADERS", "ELITE_4"]

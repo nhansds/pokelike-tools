@@ -55,7 +55,7 @@ and starts the next run by itself after a win or a loss.
 - **Catches (tower):** each catch card is also played on the game's engine against the next boss and the
   region's last boss: added to the team, or with a full team in place of the two members it would most likely
   replace (never the carry). It is played in the form it will have at that level and with its line's permanent
-  stat buffs. The gain counts in Power Bracer units (Bracer = 0.6 catch points, tuned on real fights) and is blended half and half
+  stat buffs. The gain counts in Power Bracer units (Bracer = 0.4 catch points, tuned on real fights) and is blended half and half
   with the hand score. Measured catches are marked `~` in the log.
 - **Build plan (tower):** the bot picks the passives to build around the carry by playing them on the game's
   engine: every passive type at level 1 and 2 against the next boss and the region's last boss, then the best
