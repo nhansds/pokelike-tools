@@ -132,9 +132,12 @@ async function openSim(opts = {}) {
         showScreen("battle-screen");
         const passives = state.passives || [];
         let cfg = cfgIn;
-        if (!cfg && typeof buildTraitsConfig === "function") {
-          const tiers = state.isEndlessMode ? (endlessState.traitTiers || {}) : {};
-          cfg = buildTraitsConfig(tiers, {}, [...passives, ...(state.runBuffs || [])]);
+        // Fights that bring no config (wild, trainers): both sides' type passives as the game works them out for
+        // its other map fights (doSubMapBoss): ours from the team now against these foes, theirs from their team.
+        if (!cfg && typeof buildTraitsConfig === "function" && typeof computeTraitTiers === "function") {
+          const ours = state.isEndlessMode ? computeTraitTiers(state.team, 0, passives, enemies) : {};
+          const theirs = state.isEndlessMode ? computeTraitTiers(enemies, 0, []) : {};
+          cfg = buildTraitsConfig(ours, theirs, [...passives, ...(state.runBuffs || [])]);
         }
         const mine = state.team.map(m => { const c = structuredClone({ ...m, _runOrigin: undefined }); c._runOrigin = m; return c; });
         const res = runBattle(mine, enemies, state.items || [], [], null, cfg, passives);
