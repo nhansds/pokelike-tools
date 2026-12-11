@@ -221,4 +221,16 @@ test("Coverage: vs Crasher Wake a Grass catch covers Quagsire for the Electric c
   check(r.walls.some(w => w[0] === "Quagsire" && w[1] === 1) && r.grass > 0.3 && r.elec === 0 && r.keepRose > 0.3 && r.keepShinx === 0 && r.keepCarry === 0, JSON.stringify(r));
 });
 
+test("Tower boss forms and abilities: Aaron's wormadam-sandy (slug) and 10005 (sprite id) read as Bug/Ground and Bug/Steel with their own stats; slot abilities go on", async (page, check) => {
+  await setup(page, { mapIdx: 1 });
+  const r = await page.evaluate(() => {
+    const tr = endlessState.currentRegion.trainers[1];
+    tr.speciesIds = [413, "wormadam-sandy", 10005, 414, 416, 469];
+    tr.slotAbilities = [null, null, null, null, null, "beast_boost"];
+    const g = __t.nextGym();
+    return g.team.map(f => [f.name, (f.types || []).join("/"), f.baseStats && f.baseStats.def, f._megaAbility || null]);
+  });
+  check(r[1][1] === "Bug/Ground" && r[1][2] === 105 && r[2][1] === "Bug/Steel" && r[2][2] === 95 && r[0][1] === "Bug/Grass" && r[5][3] === "beast_boost", JSON.stringify(r));
+});
+
 run({ realEngine: file });

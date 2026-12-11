@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = "0.5.40";
+  const VERSION = "0.5.41";
   const OPTIONS = {
     tickMs: 500,
     stuckMs: 25000,
@@ -1002,7 +1002,7 @@
     // another trait bonus are different fights.
     let enemyTiers = null;
     try { enemyTiers = bossTraitTiers(foes, trainer || foes.trainer); } catch (_) { enemyTiers = null; }
-    const key = JSON.stringify([order, healed, team.map(m => [m.speciesId, m.level, m.currentHp, m.heldItem?.id, m.moveTier, m.types, m.tmMove || null]), foes.map(f => [f.speciesId, f.level, f.heldItem?.id, f.currentHp, f.types]), enemyTiers, passives.map(p => p.id), opts.tierAdd || null, opts.levelAdd || 0, gameSimRuns()]);
+    const key = JSON.stringify([order, healed, team.map(m => [m.speciesId, m.level, m.currentHp, m.heldItem?.id, m.moveTier, m.types, m.tmMove || null]), foes.map(f => [f.speciesId, f.level, f.heldItem?.id, f.currentHp, f.types, f.baseStats, f._megaAbility || null, !!f._hiddenAbility]), enemyTiers, passives.map(p => p.id), opts.tierAdd || null, opts.levelAdd || 0, gameSimRuns()]);
     if (gameSimCache.has(key)) return gameSimCache.get(key);
     let saved = null;
     try { saved = getRngSeed(); } catch (_) {}
@@ -1592,6 +1592,35 @@
     const top = Object.entries(n).sort((a, b) => b[1] - a[1])[0];
     return top && top[1] >= 2 ? top[0] : null; // a mixed team has no one type
   }
+  // A form ("wormadam-sandy", or its sprite id 10004) as a Pokedex-like entry: the base species with the form's
+  // types (from the game's evolution records) and, where known, the form's own base stats.
+  const FORM_STATS = {
+    "wormadam-sandy": { hp: 60, atk: 79, def: 105, special: 59, spdef: 85, speed: 36 },
+    "wormadam-trash": { hp: 60, atk: 69, def: 95, special: 69, spdef: 95, speed: 36 },
+    "rotom-heat": { hp: 50, atk: 65, def: 107, special: 105, spdef: 107, speed: 86 }, "rotom-wash": { hp: 50, atk: 65, def: 107, special: 105, spdef: 107, speed: 86 },
+    "rotom-frost": { hp: 50, atk: 65, def: 107, special: 105, spdef: 107, speed: 86 }, "rotom-fan": { hp: 50, atk: 65, def: 107, special: 105, spdef: 107, speed: 86 },
+    "rotom-mow": { hp: 50, atk: 65, def: 107, special: 105, spdef: 107, speed: 86 },
+  };
+  const FORM_TYPES = { "rotom-heat": ["Electric", "Fire"], "rotom-wash": ["Electric", "Water"], "rotom-frost": ["Electric", "Ice"], "rotom-fan": ["Electric", "Flying"], "rotom-mow": ["Electric", "Grass"] };
+  function formOf(id) {
+    try {
+      let slug = typeof id === "string" ? id : null;
+      if (slug == null && typeof id === "number" && !dexById(id) && typeof POKEMON_FORM_SPRITE_IDS !== "undefined")
+        slug = Object.keys(POKEMON_FORM_SPRITE_IDS).find(k => POKEMON_FORM_SPRITE_IDS[k] === id) || null;
+      if (!slug) return null;
+      const baseId = typeof POKEMON_FORM_SLUGS !== "undefined" ? POKEMON_FORM_SLUGS[slug] : null;
+      const base = baseId != null ? dexById(baseId) : null;
+      if (!base) return null;
+      let rec = null;
+      for (const tbl of [typeof EVOLUTIONS !== "undefined" ? EVOLUTIONS : null, typeof BRANCHING_EVOLUTIONS !== "undefined" ? BRANCHING_EVOLUTIONS : null]) {
+        if (!tbl || rec) continue;
+        for (const v of Object.values(tbl)) { const list = Array.isArray(v) ? v : [v]; rec = list.find(e => e && e.formSlug === slug) || null; if (rec) break; }
+      }
+      const types = rec && Array.isArray(rec.types) ? [...rec.types] : FORM_TYPES[slug] ? [...FORM_TYPES[slug]] : [...(base.types || [])];
+      const name = rec?.name || slug.replace(/(^|-)([a-z])/g, (m, a, b) => (a ? "-" : "") + b.toUpperCase());
+      return { ...base, id: base.id ?? baseId, name, types, baseStats: { ...(FORM_STATS[slug] || base.baseStats) }, formSlug: slug };
+    } catch (_) { return null; }
+  }
   function towerBosses() {
     try {
       if (!isTower() || typeof endlessState === "undefined" || !endlessState || !endlessState.currentRegion) return [];
@@ -1605,11 +1634,16 @@
           const level = Math.max(1, (tr.level || 1) + off);
           let sid = id;
           try { if (typeof id === "number" && !tr.fixedForms && typeof resolveEvoForLevel === "function") { const f = resolveEvoForLevel(id, level); if (typeof f === "number") sid = f; } } catch (_) {}
-          const d = dexById(sid) || dexById(id);
+          const form = formOf(sid);
+          const d = form || dexById(sid) || dexById(id);
           let heldItem = null;
           try { const hid = tr.heldItems && tr.heldItems[i]; const it = hid && typeof ITEM_POOL !== "undefined" ? ITEM_POOL.find(x => x.id === hid) : null; if (it) heldItem = { ...it }; } catch (_) {}
           const types = Array.isArray(tr.slotTypes?.[i]) && tr.slotTypes[i].length ? [...tr.slotTypes[i]] : d?.types || [];
-          return { speciesId: d?.id ?? sid, name: d?.name, types, baseStats: d?.baseStats || null, level, moveTier: Math.min(2, tr.moveTier || 1), heldItem };
+          const foe = { speciesId: d?.id ?? sid, name: d?.name, types, baseStats: d?.baseStats || null, level, moveTier: Math.min(2, tr.moveTier || 1), heldItem };
+          // Tower abilities (Sturdy, Beast Boost...) and hidden abilities, as the game puts them on.
+          try { const ab = tr.slotAbilities && tr.slotAbilities[i]; if (ab && typeof applyTowerAbility === "function") applyTowerAbility(foe, ab); } catch (_) {}
+          if (Array.isArray(tr.hiddenSlots) && tr.hiddenSlots.includes(i)) foe._hiddenAbility = true;
+          return foe;
         });
         team.trainer = tr;
         return { name: tr.archetype?.name || "boss", type: tr.archetype?.type || commonType(tr.speciesIds), moveTier: Math.min(2, tr.moveTier || 1), tower: true, team, trainer: tr };
@@ -3001,7 +3035,10 @@
               entry.towerCheck = { expected: exp ? `${exp.name} ${exp.type}` : "?", bosses: towerBosses().map(x => x.name).join("/"),
                 mapIndex: endlessState.mapIndexInRegion, currentMap: state.currentMap, nodeMapIndex: state.currentNode?.mapIndex,
                 endlessStage: state.endlessStage, mapsCleared: state.endlessMapsCleared, active: !!endlessState.active, preRolled: endlessState._preRolled,
-                portrait: rest[3], args: rest.length };
+                portrait: rest[3], args: rest.length,
+                ids: exp && exp.trainer ? (exp.trainer.fetchIds || exp.trainer.speciesIds || []).join(",") : null,
+                abilities: exp && exp.trainer && exp.trainer.slotAbilities ? JSON.stringify(exp.trainer.slotAbilities) : null,
+                readAs: exp ? exp.team.map(f => `${f.name}${f.baseStats ? "" : "(no stats)"}${f._megaAbility ? "[" + f._megaAbility + "]" : ""}`).join(",") : null };
               if (exp && entry.label && !new RegExp(exp.name.replace(/[^a-z]/gi, ".?"), "i").test(entry.label))
                 console.warn(`[Pokelike Bot] tower boss mismatch: expected ${exp.name}, fighting ${entry.label}`, entry.towerCheck);
             } catch (_) {}
@@ -3013,7 +3050,14 @@
         if (b && entry.x) { entry.pWin = b.predictWin(entry.x); b.recordFoes(state.currentNode?.type || "battle", (enemyTeam || []).length); }
         const foeRows = (enemyTeam || []).map(m => ({ name: m.name, level: m.level, types: m.types || [], baseStats: m.baseStats, speciesId: m.speciesId, moveTier: m.moveTier, heldItem: m.heldItem, move: (() => { try { return getMoveForPokemon(m); } catch (_) { return null; } })() }));
         try {
-          const sim = simulateGym(foeRows.filter(f => f.baseStats), false);
+          // The game's own enemy objects (abilities, forms, items as they are), with the boss's trainer record so
+          // its passive settings count; foeRows only for the bot's own simulation fallback.
+          let simFoes = null;
+          try {
+            simFoes = (enemyTeam || []).filter(m => m && m.baseStats).map(cloneMon);
+            if (entry.boss && isTower()) { const g = towerBosses()[towerMapIndex()]; if (g && g.trainer) simFoes.trainer = g.trainer; }
+          } catch (_) { simFoes = null; }
+          const sim = simulateGym(simFoes && simFoes.length ? simFoes : foeRows.filter(f => f.baseStats), false);
           entry.simP = sim ? Math.round(sim.p * 1000) / 1000 : null;
           // The learned handicap corrects the bot's own simulation, so it learns from that one's call.
           entry.botSimP = sim ? Math.round((sim.botP != null ? sim.botP : sim.p) * 1000) / 1000 : null;
