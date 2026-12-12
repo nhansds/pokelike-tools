@@ -212,7 +212,7 @@ const status = () => {
 };
 
 // Plays one tower run: the game starts a stage-`stage` run, the bot plays it. Returns where it ended.
-async function playRun(page, { stage = 4, maxSteps = 20000, stepMs = 250, log = console.log } = {}) {
+async function playRun(page, { stage = 4, maxSteps = 20000, stepMs = Number(process.env.STEP_MS) || 250, log = console.log } = {}) {
   await page.evaluate(stage => { window.__simErr = null; startEndlessRun(stage).catch(e => { window.__simErr = String(e && e.stack || e); }); }, stage);
   let last = "", same = 0, lastTeam = "";
   for (let k = 0; k < maxSteps; k++) {
@@ -222,7 +222,7 @@ async function playRun(page, { stage = 4, maxSteps = 20000, stepMs = 250, log = 
     if (st.team) lastTeam = st.team;
     if (err) return { ...st, lastTeam, end: "error", err };
     const key = `${st.screen}|${st.region}|${st.map}|${st.node}|${st.team}`;
-    if (key !== last) { log(`  ${JSON.stringify(st)}`); last = key; same = 0; } else if (++same > 400) return { ...st, lastTeam, end: "stuck" };
+    if (key !== last) { log(`  ${JSON.stringify(st)}`); last = key; same = 0; } else if (++same * stepMs > 100000) return { ...st, lastTeam, end: "stuck" };
     if (st.screen === "gameover-screen") return { ...st, lastTeam, end: "lost" };
     if (st.screen === "endless-stage-complete" || st.screen === "win-screen") return { ...st, lastTeam, end: "won" };
   }

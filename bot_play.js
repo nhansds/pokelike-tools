@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = "0.5.48";
+  const VERSION = "0.5.49";
   const OPTIONS = {
     tickMs: 500,
     stuckMs: 25000,
@@ -303,7 +303,17 @@
   }
   // Trainers without a fixed pool can bring almost anything: an even spread of every species that can appear
   // at this level (evolved for the level), at most 24, standing for "a random Pokemon".
+  // The same for every trainer at a level (the Pokedex doesn't change): kept per level and map move tier.
+  const anySpeciesCache = new Map();
   function anySpecies(lvl) {
+    const ck = `${lvl}|${mapMoveTier()}`;
+    if (anySpeciesCache.has(ck)) { const c = anySpeciesCache.get(ck); return c && Object.assign(c.map(x => ({ ...x })), { anyone: true }); }
+    const r = anySpeciesUncached(lvl);
+    if (anySpeciesCache.size > 400) anySpeciesCache.clear();
+    anySpeciesCache.set(ck, r);
+    return r && Object.assign(r.map(x => ({ ...x })), { anyone: true });
+  }
+  function anySpeciesUncached(lvl) {
     try {
       const dex = window.__POKEDEX__;
       if (!dex) return null;
@@ -492,9 +502,13 @@
   function dexById(id) {
     try { const d = window.__POKEDEX__; return d ? d[id] || Object.values(d).find(e => e && e.speciesId === id) || null : null; } catch (_) { return null; }
   }
+  // The game's function name has a non-ASCII "T": looked up once (scanning every page global on each call took
+  // over half the bot's time).
+  let moveTierFnName;
   function mapMoveTier() {
     try {
-      const fn = Object.getOwnPropertyNames(window).find(k => /^getMove.ierForMap$/.test(k)); // its "T" is not ASCII
+      if (moveTierFnName === undefined || (moveTierFnName && typeof window[moveTierFnName] !== "function")) moveTierFnName = Object.getOwnPropertyNames(window).find(k => /^getMove.ierForMap$/.test(k)) || null;
+      const fn = moveTierFnName;
       const v = fn ? Number(window[fn](state.currentMap)) : NaN;
       if (Number.isFinite(v)) return v;
     } catch (_) {}
