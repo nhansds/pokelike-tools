@@ -34,6 +34,11 @@ function skeleton(src) {
     "btn-stage-again": ["endless-stage-complete", "Play Again"], "btn-stage-continue": ["endless-stage-complete", "Continue"],
     "btn-stage-home": ["endless-stage-complete", "Home"], "btn-win-tower": ["win-screen", "Continue"], "btn-gift-back": ["gift-screen", "Back"],
   };
+  // Overlays that hold other elements of the page (hiding the overlay hides them).
+  const NEST = { "eevee-choice-overlay": ["evo-choice-title", "eevee-choices"], "evo-overlay": ["evo-msg", "evo-sprite"] };
+  const nested = new Set(Object.values(NEST).flat());
+  top.splice(0, top.length, ...top.filter(x => !nested.has(x)).map(x => (NEST[x] ? `<div id="${x}">${NEST[x].map(c => `<div id="${c}"></div>`).join("")}</div>` : x)));
+  for (const k of Object.keys(inside)) inside[k] = inside[k].filter(x => !nested.has(x)).map(x => (NEST[x] ? `<div id="${x}">${NEST[x].map(c => `<div id="${c}"></div>`).join("")}</div>` : x));
   for (const k of Object.keys(inside)) inside[k] = inside[k].filter(x => !BTN[x]);
   top.splice(0, top.length, ...top.filter(x => !BTN[x]));
   for (const [id, [scr, label]] of Object.entries(BTN)) { screens.add(scr); (inside[scr] = inside[scr] || []).push(`<button id="${id}" class="btn-primary">${label}</button>`); }

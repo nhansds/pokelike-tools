@@ -10,6 +10,7 @@ const r = id => B.scoreItem(id, team, { pBoss: 0.5 });
 const real = ["scope_lens", "moon_stone", "light_ball"].map(id => [id, r(id)]).sort((a, b) => b[1].score - a[1].score);
 console.log("real screen:", real.map(([id, x]) => `${id} ${x.score.toFixed(1)} -> team[${x.holder}]`).join(" | "));
 assert(real[0][0] === "moon_stone" && real[0][1].holder === 0, "Moon Stone wins and goes to the lead (Charmander evolves now)");
+{ const fz = B.scoreItem("moon_stone", [{ ...charm, fainted: true, hpFrac: 0 }, meowth], { pBoss: 0.5 }); assert(fz.holder === 1, "Moon Stone skips a fainted Pokemon (the game greys it out) and goes to Meowth"); }
 assert(r("charcoal").score > r("mystic_water").score && r("charcoal").holder === 0, "Charcoal (Fire boost) beats Mystic Water for a Fire lead");
 assert(r("choice_specs").score > r("choice_band").score * 0 && r("choice_band").holder === 1, "Choice Band goes to the physical attacker (Meowth), not the special Charmander");
 assert(r("eviolite").score < r("leftovers").score, "Eviolite (blocks evolution) ranks below Leftovers on evolving Pokemon");

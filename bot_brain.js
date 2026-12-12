@@ -312,7 +312,7 @@
       let e;
       if (id === "tm_normal") e = h.canTm ? { tiers: h.tmTiers != null ? h.tmTiers : 1 } : null;
       else if (id === "rare_candy") e = { levels: 3 };
-      else if (id === "moon_stone") e = h.canEvolve ? { levels: 4 } : null;
+      else if (id === "moon_stone") e = h.canEvolve && !h.fainted ? { levels: 4 } : null; // the game greys out fainted ones
       else if (id === "sacred_ash") e = h.fainted ? { levels: 4 } : { def: 1 + 0.3 * (1 - (h.hpFrac == null ? 1 : h.hpFrac)) };
       if (USABLE.has(id)) {
         if (!e) continue;

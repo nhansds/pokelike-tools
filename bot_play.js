@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = "0.5.47";
+  const VERSION = "0.5.48";
   const OPTIONS = {
     tickMs: 500,
     stuckMs: 25000,
@@ -1423,6 +1423,9 @@
       const byCard = {};
       for (const el of cards) { const m = (el.innerText || "").match(re); if (m && !byCard[m[0].toLowerCase()]) byCard[m[0].toLowerCase()] = el; }
       if (Object.keys(byCard).length >= 2) return chooseEevee(byCard);
+      // Any other split evolution (Kirlia, Snorunt, Gloom, Poliwhirl...): the same cards, other names.
+      const branch = chooseBranch(cards);
+      if (branch) return branch;
     }
     const named = els.filter(el => { const m = (el.innerText || "").match(new RegExp(re.source, "gi")); return m && new Set(m.map(x => x.toLowerCase())).size === 1; });
     const byName = {};
@@ -1442,6 +1445,33 @@
     if (!box || screenId() === "battle-screen" || box.closest("#team-bar, .battle-field") || !/eevee|evolv/i.test(box.innerText || "")) return null;
     return chooseEevee(byName);
   }
+  // A split evolution other than Eevee's (after a level-up or a Moon Stone): one card per form, name first. Same
+  // scoring as Eevee's: how the form fits the team and the gyms ahead, plus how it spends its stats.
+  function chooseBranch(cards) {
+    const opts = cards.map(el => {
+      const name = norm((el.innerText || "").split("\n").map(x => x.trim()).filter(Boolean)[0] || "");
+      const d = dexEntry(name);
+      return d ? { el, name: d.name || name, d } : null;
+    }).filter(Boolean);
+    if (opts.length < 2) return null;
+    const b = window.__pokelikeBrain;
+    const evolving = new Set(opts.map(o => o.name.toLowerCase()));
+    const team = (state.team || []).filter(Boolean).map(m => ({ name: m.name, types: m.types || [], level: m.level, bst: finalBst(m.speciesId) }));
+    const gyms = gymList().concat(eliteList());
+    const next = Math.min(Math.max(state.currentMap || 0, 0), Math.max(gyms.length - 1, 0));
+    const ranked = opts.map(o => {
+      const s = o.d.baseStats || statsOf(o.d.id) || {};
+      const bst = ["hp", "atk", "def", "speed", "special", "spdef"].reduce((a, k) => a + (s[k] || 0), 0);
+      const stats = s.hp ? 0.6 * (Math.max(s.atk || 0, s.special || 0) + (s.speed || 0) - 200) / 40 + 0.25 * ((s.hp || 0) + (s.def || 0) + (s.spdef || 0) - 260) / 60 : 0;
+      const r = b && team.length ? b.scoreCatch({ name: o.name, types: o.d.types || [], bst, carry: carryScore(o.d) }, team.filter(m => !evolving.has(String(m.name).toLowerCase())), gyms, next, typeMult) : { score: 0 };
+      return { ...o, v: (r.score || 0) + stats, types: r.score || 0, stats };
+    }).sort((x, z) => z.v - x.v);
+    console.log(`[Pokelike Bot] evolution choice -> ` + ranked.map(x => `${x.name} ${x.v.toFixed(2)} (types ${x.types.toFixed(2)}, stats ${x.stats >= 0 ? "+" : ""}${x.stats.toFixed(2)})`).join(" | ") + ` => ${ranked[0].name}`);
+    lastActionAt = Date.now();
+    clickEl(ranked[0].el);
+    return `evolution -> ${ranked[0].name}`;
+  }
+
   function chooseEevee(byName) {
     const names = Object.keys(byName);
     const b = window.__pokelikeBrain;
@@ -3386,6 +3416,12 @@
           modalStuckSince = Date.now() + 60000;
         }
         return `${name} pop-up: can't find the row for ${target.name}`;
+      }
+      // A row the game greys out (pointer-events: none, e.g. a fainted Pokemon for a Moon Stone) can't be picked:
+      // close the pop-up instead of waiting on it.
+      if ([click, click.closest("[data-idx]")].some(e => e && getComputedStyle(e).pointerEvents === "none")) {
+        if (closeBtn) { lastActionAt = Date.now(); clickEl(closeBtn); console.log(`[Pokelike Bot] ${name}: ${target.name} can't take it here, closed`); return `${name}: ${target.name} can't take it, closed`; }
+        return `${name} pop-up: ${target.name} can't take it, waiting for you`;
       }
       if (/holding/i.test(click.innerText || "")) {
         if (closeBtn) { lastActionAt = Date.now(); clickEl(closeBtn); return `${name}: already on ${target.name}`; }
